@@ -3,6 +3,7 @@ import bisect
 from theory.core import utils
 from theory.core.common.op import TimeObj, RuntimeOp
 from theory.core.utils import collection_path
+from theory.core import Op
 
 
 class TimeLine():
@@ -108,6 +109,7 @@ class TimeLine():
             # for line in module.info(k):
             #     print(line)
             print(module.print_module_info(device, k))
+            # continue
             i = bisect.bisect_right(self.timeline, module.time('start'))
             end = bisect.bisect_right(self.timeline, module.time('end'))
             for j, op_object in enumerate(module.desp_info()):
@@ -144,10 +146,13 @@ class TimeLine():
                                 break
                             self.add_matched_op(self.stack[n], kernel_list, has_kernel=True)
                             break
+                optrace_obj = Op(op_object, backend='trace', mapping_model='only_name', debug={})
+                # if optrace_obj[0] and optrace_obj[0] != 'framework' and optrace_obj[1] != 'skip' and \
+                #         (len(self.stack) == 0 or self.stack[0].name != op_object.name):
                 op_object.print(j)
                 if op_object.name.startswith('aten'):
                     self.aten_op.add(op_object.name)
-                if len(op_object.stack) == 0:
+                if len(self.stack) == 0:
                     self.stack = [op_object]
                 else:
                     while len(op_object.stack) < len(self.stack):

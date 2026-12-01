@@ -1,0 +1,215 @@
+# Sort / Reorder / Reduction / Concat 语义模型 (mt-ff52cb0564c4, 2026-10-08)
+#
+# bwd 地板 + fwd misaligned 分诊批: chunk_sort 族新建 + DTE proxy 族
+# (add/sum/cat/clamp) 归各自语义。分析结论已写入 basic/1D.yaml (系数)
+# + trace/*.yaml (映射); 回填口径见 factory scripts/op_theory_backfill.py
+# 头注 (bwd 地板 / graph 捕获语义 / L2 分段带 / capture-fallback 检测)。
+
+op::ChunkSortFwd:
+  description: "TE MoE chunk_sort_fwd — token 按专家分块排序 (permutation-2)"
+  category: memory
+  formula: "sorted_inp = permute(inp, expert_sorted_order); 输出 (sorted_inp, permuted_probs, row_id_map)"
+  inputs:
+    - {name: inp, role: activation, shape: [N, D], dtype: bf16}
+    - {name: split_sizes, role: index, shape: [E], dtype: int64}
+    - {name: sorted_idxs, role: index, shape: [N], dtype: int64}
+    - {name: probs, role: activation, shape: [N], dtype: fp32}
+  outputs: [{name: sorted_inp, shape: [N, D], dtype: bf16}]
+  bindings: {N: "input[0].size[0]", D: "input[0].size[1]"}
+  compute:
+    pattern: row_permute
+    flops_formula: "0"
+    io_formula: "2 * N * D"        # 读 inp + 写 sorted_inp (行分块协同)
+    activation_formula: "N * D"
+    fwd_bwd_scale: null            # supports_backward=false (bwd 独立 op)
+  bound: "HBM 带宽 (行级连续拷贝, 非元素级 gather)"
+  latency_estimate: |
+    H20SXM [24298, 4096] bf16: 2·N·D·2B = 398.6MB; 实测 158.58µs =
+    2.51TB/s = 79% peak → 连续口径 (0.8 eff) theory ≈ 124µs, ratio 1.28。
+    scatter 0.3 口径 theory 332µs (ratio 0.48 出带) — 实测否定元素级 gather。
+
+op::ChunkSortBwd:
+  description: "TE MoE chunk_sort_bwd — unpermute 梯度 (反向重排)"
+  category: memory
+  formula: "act_grad = unpermute(permuted_act_grad, row_id_map)"
+  inputs:
+    - {name: permuted_act_grad, role: activation, shape: [N, D], dtype: bf16}
+    - {name: permuted_probs_grad, role: activation, shape: [N], dtype: fp32}
+    - {name: row_id_map, role: index, shape: [N], dtype: int32}
+  outputs: [{name: act_grad, shape: [N, D], dtype: bf16}]
+  bindings: {N: "input[0].size[0]", D: "input[0].size[1]"}
+  compute:
+    pattern: row_permute
+    flops_formula: "0"
+    io_formula: "2 * N * D"
+    activation_formula: "N * D"
+  bound: "HBM 带宽 (行级连续)"
+  latency_estimate: |
+    H20SXM [24298, 4096]: 398.6MB / 113.45µs = 3.51TB/s = 88% peak →
+    连续口径 theory 124µs, ratio 0.91。
+
+op::SortChunks:
+  description: "triton _sort_chunks_by_map_kernel — TE MoE dispatch 行重排"
+  category: memory
+  formula: "out[i] = inp[row_id_map[i]] (整行连续拷贝, grid (N, cdiv(H,BLOCK)))"
+  inputs:
+    - {name: inp, role: activation, shape: [N, H], dtype: bf16}
+    - {name: row_id_map, role: index, shape: [N], dtype: int32}
+    - {name: probs, role: activation, shape: [N], dtype: fp32}
+  outputs: [{name: out, shape: [N, H], dtype: bf16}]
+  bindings: {N: "input[0].size[0]", H: "input[0].size[1]"}
+  compute:
+    pattern: row_permute
+    flops_formula: "0"
+    io_formula: "2 * N * H"
+    activation_formula: "N * H"
+  bound: "HBM 带宽 (行级连续; FORWARD=True/False 同 shape 同流量)"
+  latency_estimate: |
+    H20SXM [24298, 4096]: 398.6MB / 114.3µs = 3.49TB/s = 87% peak →
+    连续口径 ratio 0.91。io_unique 足迹行 [N, N, H] = map [N] + inp [N,H]。
+
+op::Cat:
+  description: "张量拼接 cat — 多张量沿拼接维连接"
+  category: memory
+  formula: "out = concat(t_1..t_n, dim); out_numel = Σ in_numel (拼接维外维度相等)"
+  inputs: [{name: tensors, role: activation, shape: [n_tensors]}]
+  outputs: [{name: out, shape: broadcast_common}]
+  bindings: {total: "Σ input.size"}
+  compute:
+    pattern: streaming_copy
+    flops_formula: "0"
+    io_formula: "2 * Σ(input.size)"   # 读全部输入 + 写输出 (out=Σin)
+    activation_formula: "Σ(input.size)"
+    fwd_bwd_scale: 1                  # bwd = split (同流量窄视拷贝)
+  bound: "HBM 带宽 (连续流, 大传输 ~99% peak)"
+  latency_estimate: |
+    H20SXM 2×[4194304] 1-D: 33.5MB / 8.46µs = 3.96TB/s (99% peak) →
+    upper_bound flat 口径 theory 12µs, ratio 0.71。
+    GCU400 4-tensor Σ25.2M el: 100.7MB / 38.47µs = 2.62TB/s → theory 39µs。
+    分组推断: 行 D1..Dn 逐张量连续分组, 最大可行组宽 g (各组除一个拼接位
+    外逐位相等); g=1 兜底 (1-D 张量族)。
+
+op::Sum:
+  description: "归约 sum — 多元素累加 (维度坍缩)"
+  category: reduction
+  formula: "out = Σ x_i (沿 dim)"
+  inputs: [{name: x, role: activation, shape: [...]}]
+  outputs: [{name: out, shape: reduced}]
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: reduction
+    flops_formula: "1 * N"
+    io_formula: "1 * N"              # 读 N + 写 M (M << N, read-dominated)
+    activation_formula: "N"
+    fwd_bwd_scale: 1
+  bound: "HBM 读带宽"
+  latency_estimate: |
+    H20SXM [4810, 4608] (22.2M el f16): 44.3MB 读 / 14.03µs = 3.16TB/s
+    (79% peak) → io=1 口径 theory 14µs, ratio 0.99 (原 io=2/3 口径 45µs
+    高估 3.2×)。小 N 行 (<16K el) 为 kernel latency-bound (~2-4µs),
+    io 模型不可达 — op-analyze 分诊残留。
+
+op::Clamp:
+  description: "一元逐元素 clamp min/max"
+  category: elementwise
+  formula: "out = min(max(x, lo), hi)"
+  inputs: [{name: x, role: activation, shape: [...]}]
+  outputs: [{name: out, shape: same}]
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: elementwise
+    flops_formula: "2 * N"
+    io_formula: "2 * N"              # 读 1 + 写 1 (一元)
+    activation_formula: "N"
+    fwd_bwd_scale: 1                 # bwd = masked mul 单梯度核
+  bound: "HBM 带宽"
+  latency_estimate: |
+    H20SXM [4096, 1024] (4.2M el): 16.8MB / 5.72µs = 2.94TB/s →
+    io=2 口径 theory 6.75µs (ub flat), ratio 0.85 (原 op::Base io=3
+    口径 13.94µs 高估 2.4×)。
+
+op::AddScalar:
+  description: "标量 add — x + α (单张量读 + 写)"
+  category: elementwise
+  formula: "out = x + alpha"
+  inputs: [{name: x, role: activation, shape: [...]}]
+  outputs: [{name: out, shape: same}]
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: elementwise
+    flops_formula: "1 * N"
+    io_formula: "2 * N"              # 读 1 + 写 1 (标量无第二读流)
+    activation_formula: "N"
+    fwd_bwd_scale: 2
+  bound: "HBM 带宽"
+  latency_estimate: |
+    H20SXM [24472, 2048] (50M el): 200MB / 60µs = 3.33TB/s (83% peak)
+    → io=2 口径 theory 62.5µs (ub flat), ratio 0.96 (op::Add io=3 口径
+    高估 1.5×)。
+
+op::Gather:
+  description: "gather — 索引驱动收集 (行内 cache-line 粒度读)"
+  category: memory
+  formula: "out[i,j] = input[i, index[i,j]]"
+  inputs:
+    - {name: input, role: activation, shape: [R, C]}
+    - {name: index, role: index, shape: [R, I], dtype: int64}
+  outputs: [{name: out, shape: [R, I]}]
+  bindings: {R: "input[0].size[0]", C: "input[0].size[1]", I: "index.size[1]"}
+  compute:
+    pattern: gather_scatter
+    flops_formula: "0"
+    io_formula: "8*I + R*min(2*C, I*128) + 2*R*I"   # bytes: idx 读 + 行内
+    # line 粒度 gather 读 + 写 (128B cache line); 回填折 f16 元素当量 /4
+    activation_formula: "R * I"
+    fwd_bwd_scale: 2                 # bwd = scatter_add 同流量
+  bound: "HBM 带宽 (line 放大)"
+  latency_estimate: |
+    H20SXM [4096,64]+idx[4096,6]: 512KB+96KB+48KB ≈ 0.66MB → 实测 4.81µs
+    (kernel latency 主导, 小行残差 op-analyze)。GCU400 [16384,256]+
+    idx[16384,24]: 8.4MB → theory ~29µs vs 实测 39.02µs (ratio 1.34)。
+
+# ── bwd 地板与口径 (回填侧, 见 op_theory_backfill.py) ─────────────────
+# BWD_FLOOR: nograph eager bwd 轮每迭代 host 开销 (fwd kernel + randn_like
+#   + autograd 图 + bwd kernels 的 dispatch/sync): H20 ~175µs / GCU ~300µs
+#   (小核群 measured−3t 中位标定; 任务书 B1 口径 240-330/358 为含真实
+#   工作的上包络)。mm 族 nograph 同样适用 (微核 GEMV 行 3t+floor)。
+# graph 口径: 捕获 max_steps 层 fwd + 末层 bwd → t×(1+scale/max_steps)
+#   (attnfwd mt-589b4a078d2f 定稿); 捕获失败静默回退 eager 行
+#   (E-KRN-144, cat 3-D 双张量) 由 measured >> graph 理论检测 → 地板口径。
+# L2 分段带: add 族工作集 ≤ L2 (H20 60MB) 时 io 部分按 L3/L2 带宽比
+#   缩放 (H20SXM L2 ≈ 10TB/s 实测锚定 [1024,2048] 12.6MB: 3.11µs)。
+#   理论仓 compute_L3_BW 全局 L2 层为后续增强项 (attnfwd 报告 §5 同款
+#   留痕 — 全局改动影响既有 aligned 行, 仅回填侧 add 族启用)。
+
+# ── g1-q4-supply (b) 类通用件 (mt-ce02ee492e23, 2026-10-26) ─────────────────
+
+op::AnyAll:
+  description: "逻辑归约 any/all → O(1) 标量 (aten::any / aten::all)"
+  category: reduction
+  trace_refs: [aten::any, aten::all]
+  inputs: [{name: x, role: activation, shape: [...]}]
+  outputs: [{name: out, shape: [1]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: reduce, flops_formula: "1 * N", io_formula: "2 * N", activation_formula: "1"}
+  precision: {sensitive: false, bitmatch: true}
+
+op::CumSum:
+  description: "前缀和 scan (aten::cumsum)"
+  category: scan
+  trace_refs: [aten::cumsum]
+  inputs: [{name: x, role: activation, shape: [...]}]
+  outputs: [{name: out, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: scan, flops_formula: "2 * N", io_formula: "2 * N", activation_formula: "N"}
+  precision: {sensitive: true, ulp: {fp32: 0, bf16: 2}, accumulation: fp32}
+
+op::Nonzero:
+  description: "非零索引提取 (aten::nonzero): 谓词扫描 + 紧凑写, 输出行数 M 数据依赖 (≤N)"
+  category: reorder
+  trace_refs: [aten::nonzero]
+  inputs: [{name: x, role: activation, shape: [...]}]
+  outputs: [{name: indices, shape: [M, d]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: compact, flops_formula: "1 * N", io_formula: "2 * N", activation_formula: "M * d"}
+  precision: {sensitive: false, bitmatch: true}

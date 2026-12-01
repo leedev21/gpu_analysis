@@ -121,7 +121,6 @@ class Parser(object):
         }
 
         # 先尝试匹配完整格式
-        print(tensor_str, aten_op_name, name, is_output)
         pattern_list = [(r'%(\d+\.\d+):<(.+?)>(\{.+?\})', ['tensor_id', 'size_dtype_str', 'stride_str']),
                         (r'<(.+?)>(\{.+?\})', ['size_dtype_str', 'stride_str']),
                         # (r'(.+?)\*<(.+?)>', ['scale', 'size_dtype_str']),
@@ -131,12 +130,9 @@ class Parser(object):
             if match:
                 for i, key in enumerate(pattern[1]):
                     tensor_info[key] = match.group(i + 1)
-                print('pattern:', pattern[0])
                 break
-        print(tensor_info)
         if tensor_info['scale']:
-            print('scale:', tensor_info['scale'], 'size_dtype_str:', tensor_info['size_dtype_str'])
-            exit()
+            pass
         if not tensor_info['size_dtype_str']:
             return None
 
@@ -545,8 +541,13 @@ class Parser(object):
                         if isinstance(item, list):
                             if self.print_log:
                                 print(item, k, k in item[0])
-                            if item[0][k] in mapping:
-                                _index[mapping.index(item[0][k])] = item[0]['idx']
+                            while isinstance(item, list):
+                                if k in item[0]:
+                                    if item[0][k] in mapping:
+                                        _index[mapping.index(item[0][k])] = item[0]['idx']
+                                    break
+                                else:
+                                    item = item[0]
                         else:
                             if self.print_log:
                                 print(item, k, k in item)
@@ -562,6 +563,8 @@ class Parser(object):
                 assert k in _index
                 if 'args_type' not in self.args[_index[k]]:
                     this_arg = self.args[_index[k]][0]
+                    if 'args_type' not in this_arg:
+                        continue
                 else:
                     this_arg = self.args[_index[k]]
                 if this_arg['args_type'] not in ['Tensor', 'str']:

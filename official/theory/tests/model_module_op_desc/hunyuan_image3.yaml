@@ -1,0 +1,98 @@
+model:
+  name: HunyuanImage3
+  size: 13B
+  num_layers: 40
+  hidden_size: 4096
+  num_attention_heads: 32
+  attention_type: multihead
+  experimental_attention_variant: null
+  first_k_dense_replace: 0
+  n_routed_experts: 64
+  moe_router_topk: 8
+  n_shared_experts: 1
+  vocab_size: 128000
+theory_output:
+  iteration-time: 0.0
+  MFU%: 0.0
+  tflops_per_sec_per_device: 0
+  tokens_per_sec_per_device: 0
+  per_mb_ms: 0.0
+  step_wall_ms: 0.0
+  bubble: 0.0
+  n_dense_layers: 0
+  n_moe_layers: 1
+  moe_overlap: false
+modules:
+- metric_key: embedding_fwd
+  description: Embedding (fwd)
+  latency_ms: 0.0
+- metric_key: post_loss_fwd
+  description: Post-loss (fwd)
+  latency_ms: 0.0
+- metric_key: moe_attention_fwd
+  description: MoE Attention (fwd)
+  latency_ms: 0.0
+- metric_key: moe_experts_fwd
+  description: MoE Experts (fwd)
+  latency_ms: 0.0
+module_list: []
+ops: []
+measured:
+  H20:
+    flat:
+      embedding_fwd: 0.0
+      embedding_bwd: 0.0
+      post_loss_fwd: 36.36345
+      post_loss_bwd: 69.320816
+      dataloader: 12.75412559
+      step_end_optimizer: 114.044263
+      iter_mbs_itv_ms: 8.0
+    by_axis:
+      attention:
+        cp_1:
+          moe_attention_fwd: 28.174507
+          moe_attention_bwd: 59.650993
+        cp_4:
+          moe_attention_fwd: 8.3155
+          moe_attention_bwd: 17.5686
+        cp_8: null
+      attention_core:
+        cp_1:
+          block_fwd: 2.1
+          fa_fwd: 2.1
+          block_bwd: 2.1
+          fa_bwd: 2.1
+        cp_4:
+          block_fwd: 0.51
+          fa_fwd: 0.22
+          block_bwd: 0.96
+          fa_bwd: 0.58
+        cp_8: null
+      moe_experts:
+        epd_2:
+          moe_experts_fwd: 15.662085
+          moe_experts_bwd: 31.787701
+        epd_4: null
+        epd_8:
+          moe_experts_fwd: 61.517886
+          moe_experts_bwd: 126.11063
+      dispatch_combine:
+        ep_1: null
+        ep_8:
+          dispatch_fwd: 0.856565
+          dispatch_bwd: 1.0522
+          combine: 0.9614
+        ep_32: null
+      task:
+        task_pretrain:
+          step_prefix: 19.742297
+    reference:
+      clipped:
+        iteration-time: 1.956182599067688
+        MFU%: 84.73775488298699
+        tflops_per_sec_per_device: 125.41187722682075
+        tokens_per_sec_per_device: 14657.118417097161
+        dense_layer_fwd: 3.782113587856293
+        moe_layer_fwd: 89.6923933982849
+        dense_layer_bwd: 3.782113587856293
+        moe_layer_bwd: 185.7616237640381

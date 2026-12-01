@@ -1,0 +1,204 @@
+Attention:
+  shape:
+  - B
+  - H
+  - M
+  - K
+  - N
+  - KV
+  feature:
+  - mla
+  - gqa
+  - rope
+  base:
+    fwd:
+    - layer::ColumnParallelLinear;[3*B*M, N, N]
+    - layer::SDPA;[B*H/T, M, K, KV, -1, -1, -1]
+    - layer::RowParallelLinear;[B*M, N, N]
+  mla:
+    fwd:
+    - layer::MM;[B*M/T, N, QR];val=q_down_proj
+    - layer::LayerNorm;[B*M, QR];val=q_layernorm
+    - layer::MM;[B*M/T, N, KVR+QKR];val=k_down_proj
+    - layer::LayerNorm;[B*M, KVR];val=kv_layernorm
+    - layer::MM;[B*M/T, QR, H*DQK];val=q_up_proj
+    - layer::MM;[B*M/T, KVR, KVR*QKR];val=kv_up_proj
+    - layer::vllm.rotary_embedding_with_kv_cache;val=rotary_emb
+    - layer::SDPA;[B/T, M, K, KV, H, QKR, -1]
+    - layer::MM;[B*M/T, H*K, N];val=attn_o_proj
+  gqa:
+    fwd:
+    - layer::ColumnParallelLinear;[B*M, N, K*NQ]
+    - layer::ROPE;[H/T, M, K]
+    - layer::ROPE;[1, M, K]
+    - layer::SDPA;[B/T, M, K, KV, H, H/4, -1]
+    - layer::RowParallelLinear;[B*M, N, N]
+  rope:
+    fwd:
+    - layer::ColumnParallelLinear;[3*B*M, N, N]
+    - layer::ROPE;[H/T, M, K]
+    - layer::ROPE;[1, M, K]
+    - layer::SDPA;[B*H/T, M, K, KV, -1, -1, -1]
+    - layer::RowParallelLinear;[B*M, N, N]
+SelfAttention:
+  shape:
+  - B
+  - H
+  - M
+  - MA
+  - K
+  - N
+  - KV
+  feature:
+  - context_parallel
+  base:
+    fwd:
+    - layer::RMSNorm;[B*M/T, N]
+    - layer::RMSNorm;[B*M/T, N]
+    - layer::ColumnParallelLinear;[3*B*M/T, N, N]
+    - layer::SDPA;[B*H/T, M, K, KV, -1, -1, -1]
+    - layer::RowParallelLinear;[B*M/T, N, N]
+  context_parallel:
+    fwd:
+    - c10d::all2all;[4*B*M, N]
+    - c10d::all2all;[4*B*M, N]
+    - c10d::all2all;[4*B*M, N]
+    - layer::RMSNorm;[B*M, N]
+    - layer::RMSNorm;[B*M, N]
+    - layer::ColumnParallelLinear;[3*B*M, N, N]
+    - layer::SDPA;[B*H/T, MA, K, KV, -1, -1, -1]
+    - layer::RowParallelLinear;[B*M, N, N]
+    - c10d::all2all;[4*B*M, N]
+CrossAttention:
+  shape:
+  - B
+  - H
+  - M
+  - MA
+  - K
+  - N
+  - KV
+  feature:
+  - t2v
+  - i2v
+  t2v:
+    fwd:
+    - layer::ColumnParallelLinear;[B*M/T, N, N]
+    - layer::RMSNorm;[B*M/T, N]
+    - layer::ColumnParallelLinear;[2*B*TM/T, N, N]
+    - layer::RMSNorm;[B*TM/T, N]
+    - layer::SDPA;[B*H/T, MA, K, KV, -1, -1, -1]
+    - layer::RowParallelLinear;[B*M/T, N, N]
+  i2v:
+    fwd:
+    - layer::ColumnParallelLinear;[B*M/T, N, N]
+    - layer::RMSNorm;[B*M/T, N]
+    - layer::ColumnParallelLinear;[2*B*TM/T, N, N]
+    - layer::RMSNorm;[B*TM/T, N]
+    - layer::ColumnParallelLinear;[2*B*257/T, N, N]
+    - layer::RMSNorm;[B*257/T, N]
+    - layer::SDPA;[B*H/T, MA, K, TM, -1, -1, -1]
+    - layer::SDPA;[B*H/T, MA, K, 257, -1, -1, -1]
+    - layer::Add;[B*M/T, N]
+    - layer::RowParallelLinear;[B*M/T, N, N]
+SDPA:
+  shape:
+  - B
+  - MQ
+  - D
+  - MKV
+  - NHQ
+  - NHKV
+  - DQK
+  feature:
+  - te
+  aten:
+    fwd:
+    - kernel::broadcast
+    - kernel::contiguous
+    - aten::matmul
+    - aten::mul
+    - kernel::repeat
+    - aten::masked_fill_
+    - aten::softmax
+    - aten::mm
+    - aten::copy_
+    bwd:
+    - aten::mm
+    - aten::mm
+    - aten::_softmax_backward_data
+    - aten::fill_
+    - aten::masked_fill_
+    - aten::mm
+    - aten::mul
+    - aten::mm
+    - aten::mul
+    - aten::sum
+    - aten::sum
+  base:
+    fwd:
+    - layer::Baddbmm
+    - aten::masked_fill_
+    - aten::softmax
+    - layer::Bmm
+    - aten::copy_
+    bwd:
+    - layer::Bmm
+    - aten::mul
+    - aten::_softmax_backward_data
+    - aten::fill_
+    - aten::masked_fill_
+    - layer::Baddbmm
+  te:
+    fwd:
+    - aten::contiguous;[B, MQ, D]
+    - te::FlashAttnVarlenFunc
+    bwd:
+    - te::FlashAttnVarlenFuncBackward
+    - aten::cat;[B, MQ, D]
+  vllm:
+    fwd:
+    - aten::contiguous;[B, MQ, D]
+    - vllm::FlashAttnVarlenFunc
+ROPE:
+  shape:
+  - B
+  - M
+  - N
+  feature:
+  - te
+  - apex
+  - vllm
+  base:
+    fwd:
+    - aten::cos
+    - aten::to
+    - aten::sin
+    - aten::to
+    - aten::mul
+    - aten::neg
+    - aten::cat
+    - aten::mul
+    - aten::add
+    - aten::cat
+    bwd:
+    - aten::mul
+    - aten::neg
+    - aten::cat
+    - aten::mul
+    - aten::add
+    - aten::fill_
+    - aten::add
+  te:
+    fwd:
+    - te::FusedRoPEFunc
+    bwd:
+    - te::FusedRoPEFuncBackward
+  apex:
+    fwd:
+    - apex::fused_rotary_positional_embedding.forward
+    bwd:
+    - apex::fused_rotary_positional_embedding.backward
+  vllm:
+    fwd:
+    - vllm::fused_rope_forward

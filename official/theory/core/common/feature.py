@@ -9,6 +9,7 @@ class Feature(object):
                 'num_attention_heads': 'H',
                 'seq_length': 'M',
                 'num_hidden_dim': 'D',
+                'kv_channels': 'KC',
                 'hidden_size': 'N',
                 'ffn_hidden_size': 'F',
                 'vocab_size': 'E',
@@ -24,6 +25,7 @@ class Feature(object):
                 'text_len': 'TM',
                 'moe_ffn_hidden_size': 'MF',
                 'num_query_groups': 'NQ',
+                'num_kv_heads': 'NKV',
                 'kv_lora_rank': 'KVR',
                 'q_lora_rank': 'QR',
                 'qk_nope_head_dim': 'QKN',
@@ -40,6 +42,24 @@ class Feature(object):
                 'num_layers_moe': 'MLE',
                 'routed_scaling_factor': 'MRS',
                 'per_group_quant_fp8': 'PGQ',
+                # CodeEnv2.5/2.6 additional shape symbols
+                'rotary_percent': 'RP',
+                'topk': 'TOPK',
+                'ratio': 'RATIO',
+                'v_head_dim': 'VHD',
+                'o_groups': 'OG',
+                'o_lora_rank': 'OLR',
+                'moe_shared_expert_intermediate_size': 'SMF',
+                'num_residual_streams': 'NRS',
+                'csa_window_size': 'CSW',
+                'dsa_indexer_n_heads': 'DINH',
+                'dsa_indexer_head_dim': 'DIHD',
+                'linear_attention_freq': 'LAF',
+                'linear_conv_kernel_dim': 'LCKD',
+                'linear_key_head_dim': 'LKHD',
+                'linear_value_head_dim': 'LVHD',
+                'linear_num_key_heads': 'LNKH',
+                'linear_num_value_heads': 'LNVH',
             },
             'graph':{
                 'rope': 'Attention',
@@ -48,6 +68,7 @@ class Feature(object):
                 'te': 'Module',
                 'apex': 'Module',
                 'vllm': 'Module',
+                'sglang': 'Module',
                 'grouped_topk': 'Router',
                 'fused_topk': 'Router',
                 'rms_norm': 'LayerNorm',
@@ -64,6 +85,14 @@ class Feature(object):
                 't2v': 'Attention',
                 'recompute': 'Module', # enable in graph, add forward before backward
                 'vllm_fp8': 'Gemm',
+                # CodeEnv2.5/2.6 attention variants
+                'dsv4_hybrid': 'Attention',
+                'gdn': 'Attention',
+                'fa': 'Attention',
+                # PD-4 图② (mt-ea7eeb8051a2): megatron master GDN fusion 双开
+                # (gdn_pre_gated_delta_rule_fusion + gdn_gated_output_norm_fusion)
+                # → moe_attention.gdn_fused 变体 (main@66197eddf fusion 口径)
+                'gdn_fused': 'Attention',
             },
             # 'parallel':{
             #     'tensor_parallel': 'Module',
@@ -108,6 +137,12 @@ class Feature(object):
                 'transformer_engine': ['te'],
                 'fp8': {'precision': 'fp8'},
                 'overlap': ['tp_overlap', 'dp_overlap', 'ep_overlap', 'pp_overlap', 'optim_overlap'],
+                # PD-4 图②: megatron transformer_config 双 fusion 开关镜像
+                # (transformer_config.py:526/529) — 双开 (图② 口径) 或单开均
+                # 激活 gdn_fused tag; 变体链按双开口径建模, 单开混合形态不在
+                # 本变体支持面 (docs/q36_pd4_g2_dualgraph_diff_20261114.md)。
+                'gdn_pre_gated_delta_rule_fusion': ['gdn_fused'],
+                'gdn_gated_output_norm_fusion': ['gdn_fused'],
             },
             'mapping':{
                 'normalization': {
@@ -122,11 +157,16 @@ class Feature(object):
                     'transformer_engine': 'te',
                     'vllm': 'vllm',
                     'vllm_fp8': ['vllm_fp8', 'vllm'],
+                    'sglang': 'sglang',
                     'deepseek': 'deepseek'
                 },
                 'attention_type': {
                     'mla': 'mla',
                     'multihead': 'base',
+                },
+                'experimental_attention_variant': {
+                    'dsv4_hybrid': 'dsv4_hybrid',
+                    'gated_delta_net': 'gdn',
                 },
                 'task_type': {
                     'i2v': 'i2v',
@@ -169,6 +209,12 @@ class Feature(object):
         for k, v in config:
             if k in feature_map:
                 update(k, v)
+        # sglang+EP 复合 tag (M1a-4, mt-9903443582f9): sglang MoE EP 腿 (deepep
+        # dispatch/combine a2a) 与纯 TP sglang 变体链形不同 (fused experts
+        # MF 全宽非 MF/T + a2a 行); 复合 tag 让 MOE 模块选 sglang_ep 变体
+        # (dict 插入序优先于 sglang), 同时不劫持 megatron expert_parallel 面。
+        if self.graph.get('sglang') and self.graph.get('expert_parallel'):
+            self.graph['sglang_ep'] = True
         self.print()
 
     def print(self):

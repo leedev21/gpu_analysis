@@ -1,0 +1,636 @@
+triton::_make_chunk_sort_map_kernel:
+  type: std
+  basic: op::ChunkSortMap
+  mapping:
+    inputs:
+    - 2
+    outputs:
+    - 0
+triton::_mla_rope_bwd_inplace_kernel:
+  type: std
+  basic: op::Rope
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 0
+triton::_mla_rope_fwd_inplace_kernel:
+  type: std
+  basic: op::Rope
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 0
+triton::_permute_kernel:
+  type: std
+  basic: op::ScatterDTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+# ── PD-4 图② master GDN fusion kernels (mt-ea7eeb8051a2, main@66197eddf) ──
+# 来源: megatron/core/fusions/fused_pre_gated_delta_rule.py (8 triton kernel;
+# _thd_seq_bounds 为 THD kernel 内联 device 函数, 非独立发射行) +
+# fusions/fused_gated_norm.py (gated_norm_{fwd,bwd})。
+triton::_conv_silu_project_kernel:
+  type: std
+  basic: op::GDNFusedConvSiluProject
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 3
+    - 4
+triton::_conv_silu_project_thd_kernel:
+  type: std
+  basic: op::GDNFusedConvSiluProject
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 3
+    - 4
+triton::_compute_g_and_beta_kernel:
+  type: std
+  basic: op::GDNComputeGBeta
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 3
+    - 4
+triton::_g_beta_backward_kernel:
+  type: std
+  basic: op::GDNComputeGBetaBwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    outputs:
+    - 5
+    - 6
+    - 7
+triton::_qk_l2norm_repeat_backward_kernel:
+  type: std
+  basic: op::GDNQKL2NormRepeatBwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 3
+triton::_v_layout_to_conv_kernel:
+  type: std
+  basic: op::GDNVLayoutToConv
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 1
+triton::_z_layout_to_qkvzba_kernel:
+  type: std
+  basic: op::GDNZLayoutToQkvzba
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 1
+triton::gated_norm_fwd:
+  type: std
+  basic: op::GatedNormFwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 3
+    - 4
+triton::gated_norm_bwd:
+  type: std
+  basic: op::GatedNormBwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    outputs:
+    - 5
+    - 6
+    - 7
+# causal-conv1d 包 (CUDA ~=1.5) bwd — fused pre bwd 的 conv 反传实体,
+# 替换 fla triton causal_conv1d_bwd_kernel; pybind 层真实 trace 名候
+# H20 master trace 采集腿定名, 本键为 conf 侧建模名 (io 语义 = Conv1DBwd)。
+causal_conv1d_pkg::causal_conv1d_bwd:
+  type: std
+  basic: op::Conv1DBwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 3
+    - 4
+  '# note': MoE permute scatter (随机访问)
+triton::_row_id_map_pass_1_kernel:
+  type: std
+  basic: op::RowIdScan
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+  '# note': MoE row_id_map pass1 (多遍 scan, latency 主导)
+triton::_row_id_map_pass_2_kernel:
+  type: std
+  basic: op::RowIdScanPass2
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+  '# note': MoE row_id_map pass2 (多遍 scan, latency 主导)
+triton::_row_id_map_pass_3_kernel:
+  type: std
+  basic: op::RowIdScanPass3
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+  '# note': MoE row_id_map pass3 (多遍 scan, latency 主导)
+triton::_sort_chunks_by_map_kernel:
+  type: std
+  basic: op::SortChunks
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::_triton_h_agg_fwd_kernel:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::_triton_hpb_bwd_g_hp_hr_kernel:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::_triton_hpb_bwd_g_x_orig_kernel:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::_triton_hpb_fwd_kernel:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::_triton_sinkhorn_bwd_kernel:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::_triton_sinkhorn_fwd_kernel:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::_unpermute_kernel:
+  type: std
+  basic: op::ScatterDTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+  direction:
+    bwd: op::DTE
+  '# note': 'MoE unpermute gather/scatter (随机访问, io_pattern=gather_scatter);
+    per-direction (2026-10-09): fwd=输出重排 ScatterDTE (1.32x), bwd=轻量
+    grad scatter op::DTE (ScatterDTE 过估 4.95x, DTE 1.51x, H20 实测 56.93µs
+    timeline 双簇证实方向语义)'
+triton::causal_conv1d_fwd_kernel:
+  type: std
+  basic: op::Conv1D
+  mapping:
+    inputs:
+    - 0
+    - 2
+    outputs:
+    - 1
+triton::causal_conv1d_bwd_kernel:
+  type: std
+  basic: op::Conv1DBwd
+  mapping:
+    inputs:
+    - 0
+    - 2
+    - 5
+    outputs:
+    - 6
+    - 7
+triton::chunk_bwd_kernel_dqkwg:
+  type: std
+  basic: op::ChunkBwdDqkwg
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    - 7
+    - 8
+    - 9
+    - 10
+    - 11
+    outputs: []
+triton::chunk_bwd_kernel_dv_local:
+  type: std
+  basic: op::ChunkBwdDvLocal
+  mapping:
+    inputs:
+    - 0
+    - 2
+    - 5
+    - 6
+    outputs: []
+    '# note': 4-tensor (q,g,do,dv) — q,do 读 + dv 写 + g 读; flops 基准 = q
+triton::chunk_fwd_kernel_o:
+  type: std
+  basic: op::GDN_ChunkO
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 6
+    outputs: []
+triton::chunk_gated_delta_rule_bwd_kernel_dhu_blockdim64:
+  type: std
+  basic: op::ChunkGatedDeltaBwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 7
+    - 8
+    - 9
+    - 10
+    outputs: []
+    '# note': 8-tensor 全签名 (q,k,w,g,do,dh,dv,dv2) — dh 为逐 chunk 状态梯度写出
+      [NT,H,K,V], dv 读 + dv2 写; io = 134.4M elements @ L4E128, flops 基准 = q
+triton::chunk_gated_delta_rule_fwd_kernel_h_blockdim64:
+  type: std
+  basic: op::ChunkGatedDeltaFwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 6
+    outputs: []
+    '# note': 6-tensor 全签名 (k,v,w,v_new,g,h) — v_new/h 为写出参数; io =
+      k,v,w 读 + v_new,h 写 = 100.8M elements @ L4E128, flops 基准 = k
+triton::chunk_gated_delta_rule_fwd_kkt_solve_kernel:
+  type: std
+  basic: op::ChunkKktSolve
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    outputs: []
+triton::fused_recurrent_gated_delta_rule:
+  type: std
+  basic: op::GDN_RecurrentFwdEager
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    outputs:
+    - 7
+    '# note': C11a-W wrapper eager flavor (fla fused_recurrent.py 直调) → 专用
+      语义名 GDN_RecurrentFwdEager (gdn.py; 8-tensor 全签名 q,k,v,g,beta,h0,ht,o);
+      GCU400 曲线模式消费 serial_grid_anchors.gdn_decode_us_per_seq。packed
+      rsqrt 形态 (r4 分立 flavor) 不走本条目 — 禁跨 flavor 互代。
+triton::chunk_local_cumsum_scalar_kernel:
+  type: std
+  basic: op::ChunkCumsum
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::l2norm_bwd_kernel:
+  type: std
+  basic: op::RMSNormBwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::l2norm_fwd_kernel:
+  type: std
+  basic: op::RMSNormFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+triton::prepare_wy_repr_bwd_kernel:
+  type: std
+  basic: op::PrepareWyReprBwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    outputs: []
+triton::recompute_w_u_fwd_kernel:
+  type: std
+  basic: op::RecomputeWU
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    outputs: []
+    '# note': 7-tensor 全签名 (k,v,beta,w,u,A,g) — w/u 为原地写出参数, A 为输入;
+      io = k,v 读 + A 读 + w,u 写 (75.8M elements @ L4E128), flops 基准 = k
+triton::_indices_to_multihot_kernel:
+  type: framework
+triton::_multihot_to_indices_kernel:
+  type: framework
+triton::_pad_routing_map_kernel:
+  type: framework
+triton::bias_dropout_add_fused_inference:
+  type: std
+  basic: op::Add
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+triton::bias_dropout_add_fused_train:
+  type: std
+  basic: op::Add
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+triton::bias_swiglu:
+  type: std
+  basic: op::Silu
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+triton::cross_entropy_kernel:
+  type: std
+  basic: op::CE
+  mapping:
+    inputs:
+    - 0
+    - 2
+    outputs: []
+triton::element_mul_kernel:
+  type: std
+  basic: op::CEScaleGrad
+  mapping:
+    inputs:
+    - 0
+    - 2
+    outputs: []
+triton::flash_attn_fwd_out_correction:
+  type: std
+  basic: op::DTE
+triton::flash_attn_fwd_out_correction_init:
+  type: std
+  basic: op::DTE
+triton::flash_attn_fwd_second_half_out_correction:
+  type: std
+  basic: op::DTE
+triton::flash_attn_fwd_second_half_softmax_lse_correction:
+  type: std
+  basic: op::DTE
+triton::flash_attn_fwd_softmax_lse_correction:
+  type: std
+  basic: op::DTE
+triton::fused_pad_routing_map:
+  type: framework
+triton::online_softmax_kernel:
+  type: std
+  basic: op::OnlineSoftmax
+  mapping:
+    inputs:
+    - 0
+    outputs: []
+triton::swiglu:
+  type: std
+  basic: op::Silu
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+triton::swiglu_back:
+  type: std
+  basic: op::SwigluBwd
+triton::weighted_swiglu:
+  type: std
+  basic: op::Silu
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+triton::weighted_swiglu_back:
+  type: std
+  basic: op::SwigluBwd
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+
+# ── g1-q4-supply (b) 类新建模 (mt-ce02ee492e23, 2026-10-26) ──
+# DSV4.1-Flash vllm 栈 Triton kernel 族; 源码核证 dsv41_69stack/vllm,
+# 系数见 basic/VllmDsv41.yaml + basic/DSA.yaml。
+
+triton::fused_moe_kernel:
+  # vllm fused MoE grouped GEMM (w13/w2 各一 launch): A [T,K] + B [E,N,K]
+  # + C [T,topk,N] — op::GroupMM 2D 类自动 m/k/n 推断 (A 2D 时 e=1,
+  # topk 行扩张与 E 维权重 io 未入自动推断, ~2x flops / E 倍权重 io 低估,
+  # 校准线跟进; MoE grouped GEMM list{} 格式先例)。
+  type: std
+  basic: op::GroupMM
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+triton::_indexer_k_norm_rope_quant_store_kernel:
+  type: std
+  basic: op::IndexerKNormRopeQuantStore
+  mapping:
+    inputs:
+    - 0
+    outputs: []
+
+triton::_rope_quant_insert_kernel:
+  type: std
+  basic: op::RopeQuantInsert
+  mapping:
+    inputs:
+    - 0
+    outputs: []
+
+triton::_fused_save_compress_norm_kernel:
+  type: std
+  basic: op::KNormCompressSave
+  mapping:
+    inputs:
+    - 0
+    outputs: []
+
+triton::_compute_global_topk_indices_and_lens_kernel:
+  type: std
+  basic: op::DSAGlobalTopk
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+triton::_fill_short_context_topk_indices:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+  '# note': DSA 短上下文 topk 索引填充 (纯写簿记)
+
+triton::_candidate_flags_kernel:
+  type: std
+  basic: op::DSACandidateFlags
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+triton::_mask_candidates_kernel:
+  type: std
+  basic: op::DSAMaskCandidates
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+triton::_block_scores_kernel:
+  type: std
+  basic: op::DSABlockScores
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+triton::_store_candidates_kernel:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+  '# note': DSA topk 候选索引 gather store (纯拷贝)
+
+triton::_engram_lookup_kernel:
+  type: std
+  basic: op::EngramLookup
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+triton::_fused_engram_post_wkv_kernel:
+  type: std
+  basic: op::EngramPostWKV
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+triton::_gumbel_sample_kernel:
+  type: std
+  basic: op::GumbelSample
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+triton::_hc_head_reduce_store_kernel:
+  type: std
+  basic: op::MHCHeadReduce
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0

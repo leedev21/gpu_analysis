@@ -1,0 +1,260 @@
+compile::_apply_expert_bias:
+  type: std
+  basic: op::ApplyExpertBias
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::_apply_gated_norm:
+  type: std
+  basic: op::RMSNormFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::_apply_output_gate:
+  type: std
+  basic: op::Mul
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::_compute_g_and_beta:
+  type: std
+  basic: op::GDNComputeGBeta
+  mapping:
+    inputs:
+    - 2
+    outputs: []
+compile::_compute_h:
+  type: std
+  basic: op::DTE
+compile::_prepare_qkv_for_gated_delta_rule:
+  type: std
+  basic: op::GDN_PrepareQKV
+  mapping:
+    inputs:
+    - 1
+    outputs: []
+compile::_prepare_qkv:
+  type: std
+  basic: op::GDN_PrepareQKV
+  mapping:
+    inputs:
+    - 1
+    outputs: []
+compile::_q_rms_norm:
+  type: std
+  basic: op::RMSNormFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::_sinkhorn_iterations:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::_torch_proj_rms_compute_h:
+  type: std
+  basic: op::RMSNormFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::bias_dropout_add_fused_train:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::bias_swiglu:
+  type: std
+  basic: op::Silu
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+# compile::calculate_* = mcore fused_cross_entropy.py 家族 (2026-09-28 G1 对齐,
+# 源码核证 megatron/core/fusions/fused_cross_entropy.py):
+#   logits_max: 行向 max (logits [N,1,V] → per-token max) → op::Max
+#   predicted_logits: f32 in-place sub + exp 4-pass 全词汇表扫描 → op::CEPredictedLogits
+#     (2026-10-08 semfill-v2: op::Exp io=2 bf16 单 pass 口径失真 4.9×, 源码
+#      tensor_parallel/cross_entropy.py:32 f32 4-pass → 专用 op io=8)
+#   cross_entropy_loss: per-token log + softmax 归一化 pass → op::CE
+#   gradients: softmax×grad_output scale (x:<NxKxV>, scale:<Nx1>) → op::CEGradients
+#     (2026-10-08 semfill-v2: op::CEScaleGrad io=2 失真 5.1×, f32 4-pass → io=8)
+compile::calculate_cross_entropy_loss:
+  type: std
+  basic: op::CE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::calculate_gradients:
+  type: std
+  basic: op::CEGradients
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::calculate_logits_max:
+  type: std
+  basic: op::Max
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::calculate_predicted_logits:
+  type: std
+  basic: op::CEPredictedLogits
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::clamped_swiglu:
+  type: std
+  basic: op::Silu
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+# clamped/weighted_swiglu_back = swiglu 反向变体 (grad [N,H] + up_gate [N,2H]
+# → grad_input [N,2H], megatron fused_swiglu clamped/weighted backward):
+# 2026-10-08 semfill-v2 重映射 op::Silu → op::SwigluBwd (backward 语义,
+# io=5 per grad-elem: 读 grad 1 + 读 up_gate 2 + 写 2; op::Silu io=2 口径
+# 失真 4.2×/3.1×)
+compile::clamped_swiglu_back:
+  type: std
+  basic: op::SwigluBwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::dispatch_preprocess:
+  type: framework
+compile::flash_attn_fwd_out_correction:
+  type: std
+  basic: op::AttnFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::flash_attn_fwd_out_correction_init:
+  type: std
+  basic: op::AttnFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::flash_attn_fwd_softmax_lse_correction:
+  type: std
+  basic: op::AttnFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::learned_output_contract:
+  type: std
+  basic: op::LearnedContract
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::native_fused_add_3:
+  type: std
+  basic: op::Add
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::native_h_aggregate:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::native_h_post_bda:
+  type: std
+  basic: op::HPostBDA
+  mapping:
+    inputs:
+    - 2
+    outputs:
+    - 0
+compile::native_proj_rms:
+  type: std
+  basic: op::RMSNormFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::swiglu:
+  type: std
+  basic: op::Silu
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::swiglu_back:
+  type: std
+  basic: op::SwigluBwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::weighted_swiglu:
+  type: std
+  basic: op::Silu
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+compile::weighted_swiglu_back:
+  type: std
+  basic: op::SwigluBwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+
+# g1-q4-supply (b) 类 (mt-ce02ee492e23): hy4 compile rope (Rope 语义同
+# triton::_mla_rope_fwd_inplace_kernel 先例)。
+compile::apply_rotary_emb:
+  type: std
+  basic: op::Rope
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0

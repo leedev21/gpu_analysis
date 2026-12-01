@@ -1,0 +1,291 @@
+# vllm DSV4.1 推理栈 kernel 语义模型 (g1-q4-supply (b) 类, mt-ce02ee492e23, 2026-10-26)
+# 源码核证: dsv41_69stack/vllm; basic 系数同源: conf/basic/VllmDsv41.yaml +
+# conf/basic/DSA.yaml (candidate 族)。 dry-run 判据 = op_theory_estimate
+# 可估算性; 系数数值正确性归校准线 (g1-calib-ops 周级对账)。
+# 已知结构性限制 (统一登记): ① score-GEMM 族 flat 系数 anchor S_kv=1024,
+#    decode paged sweep (S_kv 280K-740K) 失真 — 精确口径 bmm 等价
+#    (op_theory_backfill DSA_EQUIV 先例); ② cache/表全尺寸张量入参的 op
+#    1D 多输入 raw io 按全表计 → 高估 (需 handler 精确化)。
+
+op::MQALogits:
+  description: "DSV4.1 indexer 打分 GEMM (deep_gemm fp8_fp4_{,paged_}mqa_logits): q [T,H,Dk] fp8 × k cache [S_kv,Dk] fp4 → logits [T,H,S_kv] (MQA, k 跨头共享)"
+  category: dsa_indexer
+  subcategory: score_gemm
+  trace_refs: [deep_gemm::fp8_fp4_mqa_logits, deep_gemm::fp8_fp4_paged_mqa_logits]
+  inputs:
+    - {name: q, role: activation, shape: [T, H, Dk]}
+    - {name: k_cache, role: activation, shape: [S_kv, Dk]}
+    - {name: q_scale, role: activation, shape: [T, H]}
+    - {name: k_scale, role: activation, shape: [S_kv]}
+  outputs: [{name: logits, shape: [T, H, S_kv]}]
+  bindings: {T: "input[0][-3]", H: "input[0][-2]", Dk: "input[0][-1]", S_kv: "input[1][-2]"}
+  compute:
+    pattern: batched_qk_gemm
+    flops_structure:
+      2D: ["QK^T (MQA, k 单头共享): 2·T·H·S_kv·Dk"]
+      SFU: ["fp8/fp4 scale dequant 链: ~T·H"]
+    io_explanation: "读 q (T·H·Dk) + k (S_kv·Dk, L2 跨头复用) + 写 logits (T·H·S_kv)"
+    equivalence: "bmm [H,T,Dk]×[H,Dk,S_kv] 同数学 (S_kv 全量精确); flat 系数 anchor S_kv=1024, paged decode sweep 由 op_theory_backfill bmm 等价路由"
+  precision: {sensitive: true, accumulation: fp32, risk_ops: [fp8_fp4_quant_dequant]}
+
+op::InvRopeQuant:
+  description: "wo_a 路径逆 RoPE + FP8 量化 + cache 插入 (vllm::fused_inv_rope_fp8_quant_kernel): k [T,H,D] NeoX 逆旋转 (每 head 末 rope_dim=64) + [T,G,D] 重排量化入 cache"
+  category: norm_rope
+  subcategory: rope_quant_cache
+  trace_refs: [vllm::fused_inv_rope_fp8_quant_kernel]
+  inputs:
+    - {name: k, role: activation, shape: [T, H, D]}
+    - {name: cos_sin, role: activation, shape: [max_pos, rope_dim]}
+    - {name: cache, role: activation, shape: [slots, Dc]}
+  outputs: []
+  bindings: {T: "input[0][-3]", H: "input[0][-2]", D: "input[0][-1]"}
+  compute:
+    pattern: rope_quant_scatter
+    flops_formula: "3 * T * H * D"
+    io_formula: "2 * T * H * D"
+    # cache 全尺寸入参 → 1D raw io 高估 (结构性, 见文件头注 ②)
+  precision: {sensitive: true, ulp: {fp8: 4, bf16: 2}, risk_ops: [fp8_quant]}
+
+op::IndexerKNormRopeQuantStore:
+  description: "DSV4.1 indexer k 侧全链 (triton::_indexer_k_norm_rope_quant_store_kernel): k [T,Dk] RMSNorm + GPT-J RoPE (末 64) + UE8M0 FP8 量化 + paged cache 插入"
+  category: norm_rope
+  subcategory: norm_rope_quant_cache
+  trace_refs: [triton::_indexer_k_norm_rope_quant_store_kernel]
+  inputs:
+    - {name: k, role: activation, shape: [T, Dk]}
+    - {name: cos_sin, role: activation, shape: [max_pos, 64]}
+    - {name: k_cache, role: activation, shape: [slots, Dc]}
+  outputs: []
+  bindings: {T: "input[0][-2]", Dk: "input[0][-1]"}
+  compute:
+    pattern: norm_rope_quant_scatter
+    flops_formula: "6 * T * Dk"
+    io_formula: "2 * T * Dk"
+  precision: {sensitive: true, ulp: {fp8: 4, bf16: 2}, risk_ops: [rmsnorm, fp8_quant]}
+
+op::RopeQuantInsert:
+  description: "DSV4.1 indexer k 侧无 norm 变体 (triton::_rope_quant_insert_kernel): k [T,D] GPT-J RoPE (末 64) + FP8 量化 + paged cache 插入"
+  category: norm_rope
+  subcategory: rope_quant_cache
+  trace_refs: [triton::_rope_quant_insert_kernel]
+  inputs:
+    - {name: k, role: activation, shape: [T, D]}
+    - {name: cos_sin, role: activation, shape: [max_pos, 64]}
+    - {name: k_cache, role: activation, shape: [slots, Dc]}
+  outputs: []
+  bindings: {T: "input[0][-2]", D: "input[0][-1]"}
+  compute:
+    pattern: rope_quant_scatter
+    flops_formula: "3 * T * D"
+    io_formula: "2 * T * D"
+  precision: {sensitive: true, ulp: {fp8: 4, bf16: 2}, risk_ops: [fp8_quant]}
+
+op::KNormCompressSave:
+  description: "DSV4.1 compressor save (triton::_fused_save_compress_norm_kernel): k norm 归一 + 压缩 (fp8) cache 存储"
+  category: norm_rope
+  subcategory: norm_compress_cache
+  trace_refs: [triton::_fused_save_compress_norm_kernel]
+  inputs:
+    - {name: k, role: activation, shape: [T, D]}
+    - {name: cache, role: activation, shape: [slots, Dc]}
+  outputs: []
+  bindings: {T: "input[0][-2]", D: "input[0][-1]"}
+  compute:
+    pattern: norm_quant_scatter
+    flops_formula: "5 * T * D"
+    io_formula: "2 * T * D"
+  precision: {sensitive: true, ulp: {fp8: 4, bf16: 2}, risk_ops: [rmsnorm, fp8_quant]}
+
+op::KVCacheWrite:
+  description: "vllm KV cache 写 (_C_cache_ops::reshape_and_cache_flash): 读 k+v [T,H_kv,D] 按 slot_mapping 散布写 paged k/v cache — 零计算纯访存"
+  category: memory
+  subcategory: cache_scatter_write
+  trace_refs: [_C_cache_ops::reshape_and_cache_flash]
+  inputs:
+    - {name: k, role: activation, shape: [T, H_kv, D]}
+    - {name: v, role: activation, shape: [T, H_kv, D]}
+    - {name: k_cache, role: activation, shape: [blocks, H_kv, block_size, D]}
+    - {name: v_cache, role: activation, shape: [blocks, H_kv, block_size, D]}
+    - {name: slot_mapping, role: index, shape: [T]}
+  outputs: []
+  bindings: {T: "input[0][-3]", H_kv: "input[0][-2]", D: "input[0][-1]"}
+  compute:
+    pattern: scatter_copy
+    flops_formula: "0"
+    io_formula: "4 * T * H_kv * D"
+    # cache 全尺寸入参 → 1D raw io 高估 (结构性, 见文件头注 ②)
+  precision: {sensitive: false, bitmatch: true}
+
+op::MHCPost:
+  description: "mHC post (tilelang::mhc_post_tilelang): mixed_residual = einsum(comb_res_mix [n,n], residual [T,n,H]) + post_layer_mix ⊙ x → out [T,n,H] (DSV4.1 multi-hyper-connection)"
+  category: elementwise
+  subcategory: hc_mix
+  trace_refs: [tilelang::mhc_post_tilelang]
+  inputs:
+    - {name: x, role: activation, shape: [T, H]}
+    - {name: residual, role: activation, shape: [T, n, H]}
+    - {name: post_layer_mix, role: activation, shape: [T, n, 1]}
+    - {name: comb_res_mix, role: weight, shape: [n, n]}
+  outputs: [{name: out, shape: [T, n, H]}]
+  bindings: {T: "input[0][-2]", H: "input[0][-1]", n: "input[1][-2]"}
+  compute:
+    pattern: mix_einsum
+    flops_formula: "36 * T * H"
+    io_formula: "9 * T * H"
+  precision: {sensitive: false, accumulation: fp32}
+
+op::MHCPreDelayed:
+  description: "mHC pre delayed (tilelang::mhc_pre_delayed_tilelang): mixes = (residual.flatten @ fn^T)·rsqrt(mean(x²)) + sigmoid 门控 → pre/post mix (携带 pre-mix 递推)"
+  category: norm_rope
+  subcategory: hc_prenorm_gemm
+  trace_refs: [tilelang::mhc_pre_delayed_tilelang]
+  inputs:
+    - {name: residual, role: activation, shape: [T, n, H]}
+    - {name: fn, role: weight, shape: [n3, "n·H"]}
+    - {name: hc_scale, role: weight, shape: [3]}
+    - {name: hc_base, role: weight, shape: [n3]}
+  outputs: [{name: pre, shape: [T, n]}, {name: post, shape: [T, n]}]
+  bindings: {T: "input[0][-3]", n: "input[0][-2]", H: "input[0][-1]"}
+  compute:
+    pattern: prenorm_gemm_gate
+    flops_formula: "14 * T * n * H"
+    io_formula: "2 * T * n * H"
+    # fn 权重读 (n3×n·H) 1D raw io 计入 → 高估 (权重态 cache 吸收)
+  precision: {sensitive: false, accumulation: fp32, risk_ops: [rsqrt]}
+
+op::MHCHeadReduce:
+  description: "mHC head 归约 (triton::_hc_head_reduce_store_kernel): out[T,H] = Σ_mix pre[T,mix]·x[T,mix,H]"
+  category: reduction
+  subcategory: hc_head_reduce
+  trace_refs: [triton::_hc_head_reduce_store_kernel]
+  inputs:
+    - {name: pre, role: activation, shape: [T, n]}
+    - {name: x, role: activation, shape: [T, n, H]}
+  outputs: [{name: out, shape: [T, H]}]
+  bindings: {T: "input[1][-3]", n: "input[1][-2]", H: "input[1][-1]"}
+  compute:
+    pattern: weighted_reduce
+    flops_formula: "8 * T * n * H"
+    io_formula: "5 * T * n * H"
+  precision: {sensitive: false, accumulation: fp32}
+
+op::EngramLookup:
+  description: "engram n-gram 哈希查表 (triton::_engram_lookup_kernel): 滚动 n-gram 哈希 bucket 探测, 命中门控读入 hyper-connection 流 (deepseek_v41 engram.py)"
+  category: reorder
+  subcategory: hash_lookup
+  trace_refs: [triton::_engram_lookup_kernel]
+  inputs:
+    - {name: hash_cache, role: weight, shape: [slots, n_hash_cols]}
+    - {name: keys, role: index, shape: [slots, 8]}
+  outputs: [{name: matches, shape: [T, n, D]}]
+  bindings: {slots: "input[0][-2]", n_hash_cols: "input[0][-1]"}
+  compute:
+    pattern: hash_probe
+    flops_formula: "4 * T * K * n_hash_cols"
+    io_formula: "2 * T * K * n_hash_cols"
+    # 真实工作 per-token probe ≪ 表尺寸; 1D raw io 按全表计 → 高估 ~10^5
+    # (结构性, 见文件头注 ②, handler 精确化归校准线)
+  precision: {sensitive: false, bitmatch: false}
+
+op::EngramPostWKV:
+  description: "engram 检索结果并入 (triton::_fused_engram_post_wkv_kernel): 检索 KV [T,n_retv·H] 门控加权累加进 mHC streams [T,n,H]"
+  category: elementwise
+  subcategory: engram_wkv_mix
+  trace_refs: [triton::_fused_engram_post_wkv_kernel]
+  inputs:
+    - {name: streams, role: activation, shape: [T, n, H]}
+    - {name: wkv, role: activation, shape: [T, "n_retv·H"]}
+    - {name: weights, role: weight, shape: [n, H]}
+  outputs: [{name: streams, shape: [T, n, H]}]
+  bindings: {T: "input[0][-3]", n: "input[0][-2]", H: "input[0][-1]"}
+  compute:
+    pattern: gated_accumulate
+    flops_formula: "4 * T * n * H"
+    io_formula: "5 * T * n * H"
+  precision: {sensitive: false, accumulation: fp32}
+
+op::GumbelSample:
+  description: "gumbel-max 采样 (triton::_gumbel_sample_kernel, vllm v1 sampler): logits + murmur3 Gumbel 噪声 → block argmax token_ids"
+  category: reduction
+  subcategory: sample
+  trace_refs: [triton::_gumbel_sample_kernel]
+  inputs:
+    - {name: local_argmax, role: activation, shape: [T, nblocks]}
+    - {name: local_max, role: activation, shape: [T, nblocks]}
+    - {name: logits, role: activation, shape: [T, V]}
+  outputs: [{name: token_ids, shape: [T]}]
+  bindings: {T: "input[2][-2]", V: "input[2][-1]"}
+  compute:
+    pattern: gumbel_argmax
+    flops_structure:
+      1D: ["murmur3 均匀随机 + 双 log + compare: ~15 per vocab-elem"]
+      SFU: ["log/rand 链: 2 per vocab-elem"]
+    io_formula: "T * V"
+  precision: {sensitive: false, accumulation: fp32, risk_ops: [random_sampling]}
+
+op::DSABlockScores:
+  description: "DSA candidate block 打分 (triton::_block_scores_kernel): 逐行 block 级 max 归约 + 最新 block 钉选 + valid_blocks 计数 (vllm candidate_blocks.py)"
+  category: dsa_indexer
+  subcategory: block_score
+  trace_refs: [triton::_block_scores_kernel]
+  inputs:
+    - {name: logits, role: activation, shape: [S, W]}
+    - {name: starts, role: index, shape: [S]}
+    - {name: ends, role: index, shape: [S]}
+  outputs: [{name: scores, shape: [S, nblocks]}, {name: valid_blocks, shape: [S]}]
+  bindings: {S: "input[0][-2]", W: "input[0][-1]"}
+  compute:
+    pattern: block_max_reduce
+    flops_formula: "2 * S * W"
+    io_formula: "2 * S * W"
+  precision: {sensitive: false, bitmatch: false}
+
+op::DSACandidateFlags:
+  description: "DSA candidate flags (triton::_candidate_flags_kernel): flags [S,nblocks+1] 清零 + 候选 block scatter 置 1"
+  category: reorder
+  subcategory: flag_scatter
+  trace_refs: [triton::_candidate_flags_kernel]
+  inputs:
+    - {name: candidates, role: index, shape: [S, K]}
+    - {name: starts, role: index, shape: [S]}
+  outputs: [{name: flags, shape: [S, "nblocks+1"]}]
+  bindings: {S: "input[0][-2]", K: "input[0][-1]"}
+  compute:
+    pattern: flag_scatter
+    flops_formula: "1 * S * K"
+    io_formula: "2 * S * (nblocks + 1)"
+  precision: {sensitive: false, bitmatch: true}
+
+op::DSAMaskCandidates:
+  description: "DSA candidate 掩码 (triton::_mask_candidates_kernel): 按 flags 保留候选 block, 非保留 logits 列写 -inf (原位)"
+  category: elementwise
+  subcategory: candidate_mask
+  trace_refs: [triton::_mask_candidates_kernel]
+  inputs:
+    - {name: logits, role: activation, shape: [S, W]}
+    - {name: starts, role: index, shape: [S]}
+    - {name: ends, role: index, shape: [S]}
+    - {name: flags, role: index, shape: [S, "nblocks+1"]}
+  outputs: [{name: logits, shape: [S, W]}]
+  bindings: {S: "input[0][-2]", W: "input[0][-1]"}
+  compute:
+    pattern: masked_fill
+    flops_formula: "1 * S * W"
+    io_formula: "3 * S * W"
+  precision: {sensitive: false, bitmatch: false}
+
+op::DSAGlobalTopk:
+  description: "DSA 全局 topk 合并 (triton::_compute_global_topk_indices_and_lens_kernel): per-BS topk 索引合并为全局索引 + lens (launch/簿记型)"
+  category: reduction
+  subcategory: select
+  trace_refs: [triton::_compute_global_topk_indices_and_lens_kernel]
+  inputs:
+    - {name: scores, role: activation, shape: [S, W]}
+    - {name: seq_lens, role: index, shape: [S]}
+  outputs: [{name: global_indices, shape: [S, K]}, {name: global_lens, shape: [S]}]
+  bindings: {S: "input[0][-2]", W: "input[0][-1]"}
+  compute:
+    pattern: merge_select
+    flops_formula: "1 * S * W"
+    io_formula: "2 * S * W"
+  precision: {sensitive: false, bitmatch: false}

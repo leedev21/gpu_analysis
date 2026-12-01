@@ -97,17 +97,31 @@ class RuntimeOp(LaunchOp):
         self.parent_id = -1
         self.stack = []
         self.kernel_op = None
+        # extended attribution (optional; loaders that have the data set them,
+        # everything else leaves the defaults — old behaviour unchanged)
+        self.correlation_id = None   # strong op<->kernel link (nsys External id, vpd correlation_id)
+        self.api_name = None         # host API that launched this kernel (launch-lag analysis)
+        self.api_start = None        # host API start ts (ns); lag = start - api_start
+        self.rank = None             # device index for multi-device runs (vpd dev_view_id)
         if len(line) == 7:
             self.create_kernel(*line, kernel_op=kernel_op)
         elif len(line) == 8:
             self.create_kernel(*line, kernel_op=kernel_op)
         elif len(line) == 9:
-            self.create_nvtx(*line)
+            self.create_nvtx(*line, kernel_op=kernel_op)
+        elif len(line) in (10, 11):
+            # extended kernel row: (sname, start, duration, deviceId, streamId,
+            # PID, fname, correlation_id, api_name, api_start, [rank])
+            self.create_kernel(*line[:8], kernel_op=kernel_op)
+            self.correlation_id = line[7]
+            self.api_name = line[8] if len(line) > 8 else None
+            self.api_start = line[9] if len(line) > 9 else None
+            self.rank = line[10] if len(line) > 10 else None
         else:
             print('Err load op:', len(line), line)
             input('Pause')
 
-    def create_nvtx(self, desp, start, duration, nvtx_duration, pid, num_child, op_id, parent_id, stack):
+    def create_nvtx(self, desp, start, duration, nvtx_duration, pid, num_child, op_id, parent_id, stack, kernel_op=None):
         nvtx_desp = {}
         self.desp = desp
         items = desp.split(' = ')
@@ -162,6 +176,42 @@ class RuntimeOp(LaunchOp):
         line = f"{tab}%{k} = {self.name}{self.s_kernel} {self.shape} -> {TimeObj(self.duration, unit='ns').to_str()}"
         print('  ', line)
         return self.duration
+
+
+class SyncEvent:
+    """Host<->device synchronization point (cudaDeviceSynchronize / topsDeviceSynchronize /
+    event synchronize). Kept OUT of G_Device.ops — it annotates the timeline, it is
+    not an op, so the op graph / step splitting are untouched."""
+
+    def __init__(self, name, start, duration, rank=None, correlation_id=None):
+        self.name = name
+        self.start = int(start)
+        self.duration = int(duration)
+        self.end = self.start + self.duration
+        self.rank = rank
+        self.correlation_id = correlation_id
+
+    def __repr__(self):
+        return f"SyncEvent({self.name}, {self.start}, dur={self.duration}ns, rank={self.rank})"
+
+
+class MemcpyEvent:
+    """Device<->host / device<->device copy. direction: 'H2D'/'D2H'/'D2D'."""
+
+    def __init__(self, direction, start, duration, size_bytes=None, bandwidth=None,
+                 rank=None, correlation_id=None):
+        self.direction = direction
+        self.start = int(start)
+        self.duration = int(duration)
+        self.end = self.start + self.duration
+        self.size_bytes = size_bytes
+        self.bandwidth = bandwidth
+        self.rank = rank
+        self.correlation_id = correlation_id
+
+    def __repr__(self):
+        size = f"{self.size_bytes / 2**20:.1f}MiB" if self.size_bytes else "?"
+        return f"MemcpyEvent({self.direction}, {self.start}, {size}, dur={self.duration}ns)"
 
 
 class RuntimeOpSum(Op):

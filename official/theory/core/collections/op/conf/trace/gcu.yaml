@@ -1,0 +1,78 @@
+# GCU topsprof VPD op → theory basic-op mapping
+# 来源: vpd_loader op 层 (torch_gcu op / 模型标注), 详见 readout/theory/vpd_parsing_design.md
+# torch op 经 ApiTrace 头部函数名派生为 aten::/te:: 名 (vpd_loader.theory_op_name),
+# 模型标注 (IndexerBackward 等) 落到 gcu:: 前缀, 对齐 megatron.yaml DSA 族语义。
+
+# TE GEMM (topsteBlasGemm → te::blas_gemm)
+te::blas_gemm:
+  type: std
+  basic: op::MM
+
+# DSA (DeepSeek Sparse Attention) indexer/sparse-attn 模型标注
+gcu::IndexerBackward:
+  type: std
+  basic: op::DSABwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+gcu::IndexerTopKOp:
+  type: std
+  basic: op::Topk
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+gcu::SparseAttnBackward:
+  type: std
+  basic: op::MLASparseBwd
+  causal: True
+  mapping: {'inputs': [0, 1, 2], 'outputs': [0]}
+
+gcu::opSparseAttnBackward:
+  type: std
+  basic: op::MLASparseBwd
+  causal: True
+  mapping: {'inputs': [0, 1, 2], 'outputs': [0]}
+
+gcu::SparseAttnScoreRecompute:
+  type: std
+  basic: op::MLASparseFwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+gcu::DenseIndexerScoreRecompute:
+  type: std
+  basic: op::DSAFwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+gcu::fmSparsePrefillFwd:
+  type: std
+  basic: op::MLASparseFwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+gcu::FusedTopkWithScoreFuntionFwd:
+  type: std
+  basic: op::Topk
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+gcu::FusedTopkWithScoreFuntionBwd:
+  type: std
+  basic: op::Topk
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+# 已知但暂未建模 (理论比对中跳过, 计数保留)
+gcu::HadamardTransformOp:
+  type: std
+
+gcu::FusedScoreForMoeAuxLossForward:
+  type: std
+
+gcu::SetDeterministicModeOp:
+  type: std
+
+# aten.yaml 缺失的 alloc op (VPD 桥接补录, 无计算语义)
+aten::empty_like:
+  type: std
+
+aten::empty_strided:
+  type: std

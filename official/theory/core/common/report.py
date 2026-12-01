@@ -6,9 +6,7 @@ class Report(object):
         self.model = []
         self.total = {}
         self.target = {}
-        self.filter = {
-            'modules': ['Embedding', 'Attention', 'MLP', 'Post&Loss', 'Adam']
-        }
+        self.filter = {}
         self.conf = {}
         self.decoding = False
         self.debug = False
@@ -110,10 +108,9 @@ class Report(object):
             self.module.append((item, data, test_id, stage))
         # if cls == 'op' and item in ['te::FlashAttnVarlenFunc', 'te::FlashAttnVarlenFuncBackward']:
         if cls == 'op':
-            # and item in ['te::FusedRoPEFunc', 'te::FusedRoPEFuncBackward', 'te::nvte_rmsnorm_fwd', 'te::nvte_rmsnorm_bwd']:
             if self.conf.get('iter') and self.conf['iter'] != 0 and self.conf['iter'] < self.conf['tokens']:
                 return
-            self.op.append((item, test_id, self.conf.get('iter'), data))
+            self.op.append((item, test_id, self.conf.get('iter'), data, stage))
 
     def add_target(self, target):
         self.target = target
@@ -153,13 +150,25 @@ class Report(object):
     )
         '''
         summary =[]
+        hw_tag = 'hw'
 
         def print_info(title, item, stage, key, base_hw, div=1):
+            # ms-e5d76e48 Phase4: hw_tag 局部初始化 — 非 base_hw 单 hw 运行
+            # (如 GCU400 model 入口首跑) 时下方 break 不触发, 局部 hw_tag
+            # 未绑定 → UnboundLocalError。默认值与外层初始化一致, 既有
+            # 多 hw/匹配路径行为不变。
+            hw_tag = 'hw'
             for item, test_id, data in self.model:
                 if key not in data[stage]:
                     return
-                if item['hw'] == base_hw:
+                print(item, test_id, data)
+                if 'hw' in item and item['hw'] == base_hw:
                     base = data[stage][key]
+                    hw_tag = 'hw'
+                    break
+                if 'hardware' in item and item['hardware'] == base_hw:
+                    base = data[stage][key]
+                    hw_tag = 'hardware'
                     break
             print('*'*50, title, '*'*50)
             try:
@@ -185,19 +194,20 @@ class Report(object):
                 self.total[title].append({'Key': title, 'hardware': test_id, 'Value': value,
                                         f'HW vs {base_hw}': f'{round(data[stage][key]/base, 2)}X',
                                         f'{base_hw} vs HW': f'{round(base/data[stage][key], 2)}X'})
-                print(f'{test_id} [ {value} ] {item["hw"]} vs {base_hw}: {round(data[stage][key]/base, 2)}X {base_hw} vs {item["hw"]}: {round(base/data[stage][key], 2)}X')
+                print(f'{test_id} [ {value} ] {item[hw_tag]} vs {base_hw}: {round(data[stage][key]/base, 2)}X {base_hw} vs {item[hw_tag]}: {round(base/data[stage][key], 2)}X')
 
         if self.op:
             print('*'*50, 'op', '*'*50)
-            for item, device, iter, data in self.op:
+            for item, device, iter, data, stage in self.op:
                 try:
                     if 'shape' in data:
                         print(device, iter, item, data['shape'], f"{round(data['latency'], 3)}us")
-                    else:
+                    elif 'B' in data:
                         print(device, iter, item, data['B'], data['M'], data['K'], data['N'], f"{round(data['latency'], 3)}us")
-                except:
-                    print('Err op process:', device, iter, item, data)
-                    exit()
+                    else:
+                        print(device, iter, item, {k: v for k, v in data.items() if k != 'module_path'}, f"{round(data.get('latency', 0), 3)}us")
+                except Exception as e:
+                    print('Err op process:', device, iter, item, str(e))
 
         modules = []
         if self.module:
@@ -252,7 +262,7 @@ class Report(object):
 
         # 3. Convert op data
         mapped_op = []
-        for item, test_id, iter_num, data in self.op:
+        for item, test_id, iter_num, data, stage in self.op:
             mapped_data = self.apply_field_mapping('op', data)
             mapped_op.append((item, test_id, iter_num, mapped_data))
 

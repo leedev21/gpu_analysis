@@ -1,0 +1,185 @@
+CLIP:
+  shape:
+  - L
+  - B
+  - H
+  - M
+  - K
+  - N
+  - F
+  - E
+  - KV
+  - P
+  base:
+    fwd:
+    - aten::convolution;[M, P, N]
+    - aten::add;[M, N]
+    - layer::GPTDecoder;[L, B, H, M, K, N, F, KV]
+    - layer::LayerNorm;[M, N]
+    - layer::MLP_Gelu;[M, N, F]
+    - aten::lt;[M]
+    - aten::index_put_;[M]
+    - aten::embedding;[M, E, N]
+    - aten::index;[M, N]
+    - aten::index_put_;[M, N]
+Grouped_Gemm:
+  shape:
+  - B
+  - M
+  - K
+  - N
+  feature:
+  - vllm_fp8
+  base:
+    fwd:
+    - customer::grouped_gemm
+    bwd:
+    - customer::grouped_gemm
+    - customer::grouped_gemm
+  vllm_fp8:
+    fwd:
+    - vllm::cast_to_fp8;[B*M, K, K/PGQ]
+    - vllm::grouped_gemm;[B, M, K, N, PGQ]
+Mul:
+  shape:
+  - M
+  - N
+  base:
+    fwd:
+    - aten::mul
+    bwd:
+    - aten::mul
+    - aten::mul
+Add:
+  shape:
+  - M
+  - N
+  base:
+    fwd:
+    - aten::add
+    bwd:
+    - aten::add
+Sampler:
+  shape:
+  - M
+  - E
+  base:
+    fwd:
+    - aten::div_
+    - aten::softmax
+    - aten::log_softmax
+    - aten::index
+    - aten::argmax
+FusedAdam:
+  shape:
+  - M
+  - N
+  base:
+    fwd:
+    - apex::L2Norm;[M, N]
+    - apex::Scale;[M, N]
+    - apex::Adam;[4*M, N]
+    - aten::copy_;[M, N]
+    - aten::add_;[M, N]
+LLamaDecoder:
+  shape:
+  - L
+  - B
+  - H
+  - M
+  - K
+  - N
+  - F
+  - KV
+  num_layers: L
+  base:
+    fwd:
+    - layer::RMSNorm;[B*M, N]
+    - layer::Attention;[B, H, M, K, N, KV]
+    - layer::Add;[B*M, N]
+    - layer::RMSNorm;[B*M, N]
+    - layer::MLP_Silu;[B*M, N, F]
+    - layer::Add;[B*M, N]
+Silu&Mul:
+  shape:
+  - M
+  - N
+  aten:
+    fwd:
+    - aten::silu
+    bwd:
+    - aten::sigmoid
+    - aten::mul
+    - aten::sigmoid
+    - aten::sub
+    - aten::mul
+    - aten::add
+    - aten::mul
+    - aten::mul
+    - aten::silu
+    - aten::mul
+  base:
+    fwd:
+    - aten::silu
+    - layer::Mul
+    bwd:
+    - layer::Mul
+    - aten::silu_backward
+MLP_Silu:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - tensor_parallel
+  base:
+    fwd:
+    - layer::Gemm;[M, K, N]
+    - layer::Silu&Mul;[M, N]
+    - layer::Gemm;[M, K, N]
+    - layer::Gemm;[M, N, K]
+    bwd:
+    - layer::Gemm;[M, K, N]
+    - layer::Gemm;[M, K, N]
+    - layer::Silu&Mul;[M, N]
+    - layer::Gemm;[M, K, N]
+    - layer::Gemm;[M, K, N]
+    - layer::Gemm;[M, N, K]
+    - layer::Gemm;[M, N, K]
+  tensor_parallel:
+    split:
+    - M
+    - K
+    - N
+    fwd:
+    - layer::ColumnParallelLinear;[2*M, K, N]
+    - layer::Silu&Mul;[M, N]
+    - layer::RowParallelLinear
+    - aten::add;[M, N]
+    bwd:
+    - layer::RowParallelLinear
+    - layer::Silu&Mul
+    - aten::cat
+    - layer::ColumnParallelLinear
+token_dispatcher.token_permutation:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - tensor_parallel
+  base:
+    fwd:
+    - drop_and_pad
+    - input_splits
+    - gather_from_sequence_parallel_region
+    - num_global_tokens_per_expert
+    - output_splits
+    - num_tokens_per_local_expert
+    - if self.cuda_sync_point == "before_permutation_1": torch.cuda.current_stream().synchronize()
+    - permute
+    - if self.cuda_sync_point == "before_ep_alltoall": torch.cuda.current_stream().synchronize()
+    - all_to_all
+    - gather_from_sequence_parallel_region
+    - Sort tokens by local expert
+    - if self.cuda_sync_point == "before_finish": torch.cuda.current_stream().synchronize()

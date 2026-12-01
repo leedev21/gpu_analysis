@@ -1,10 +1,15 @@
-from theory.core.loaders import loader
+# from theory.core.loaders import loader
 from theory.core.common.feature import Feature
 
 class TheoryConfig(object):
-    def __init__(self, name, cfg, user_cfg={}) -> None:
+    def __init__(self, name, cfg, user_cfg={}, model_obj=None) -> None:
         self.name = name
-        self.cfg = cfg
+        if 'config' in cfg:
+            self.cfg = cfg['config']
+            self.run_cfg = cfg
+        else:
+            self.cfg = cfg
+            self.run_cfg = {}
         self.user_cfg = user_cfg
         self.cfg_map = {}
         self.features = None
@@ -63,6 +68,7 @@ class TheoryConfig(object):
             'qk_rope_head_dim': -1,
             'qk_head_dim': -1,
             'num_query_groups': -1,
+            'num_kv_heads': -1,
             'num_experts': None,
             'untie_embeddings_and_output_weights': None,
             'gqa': None,
@@ -76,6 +82,24 @@ class TheoryConfig(object):
             'attention_type': None,
             'moe_intermediate_size': None,
             'moe_router_topk': None,
+            'topk': -1,
+            'ratio': -1,
+            'v_head_dim': -1,
+            'o_groups': -1,
+            'o_lora_rank': -1,
+            'moe_shared_expert_intermediate_size': None,
+            'num_residual_streams': -1,
+            'csa_window_size': -1,
+            'dsa_indexer_n_heads': -1,
+            'dsa_indexer_head_dim': -1,
+            'rotary_percent': -1,
+            'rotary_base': -1,
+            'linear_attention_freq': -1,
+            'linear_conv_kernel_dim': -1,
+            'linear_key_head_dim': -1,
+            'linear_value_head_dim': -1,
+            'linear_num_key_heads': -1,
+            'linear_num_value_heads': -1,
             'n_expert_groups': None,
             'n_limited_groups': None,
             'first_k_dense_replace': -1,
@@ -145,13 +169,13 @@ class TheoryConfig(object):
         self.not_mapping = {}
         self.training = all('inference' not in k for k in self.cfg)
         self.run_type = 'training_cfg' if self.training else 'inference_cfg'
-        self.__map__(self.run_type)
+        self.__map__(self.run_type, model_obj)
         if self.model_cfg['hidden_size'] == -1 and self.not_mapping.get('model'):
-            self.load_model(self.not_mapping['model'])
+            self.load_model(self.not_mapping['model'], model_obj)
         self.check()
         self.features = Feature(self)
 
-    def __map__(self, run_type):
+    def __map__(self, run_type, model_obj):
         mapped = []
         if not self.cfg:
             return
@@ -164,7 +188,7 @@ class TheoryConfig(object):
         for key in self.cfg:
             if key in self.cfg_mapping:
                 if isinstance(self.cfg[key], str) and key == 'model':
-                    self.load_model(self.cfg[key])
+                    self.load_model(self.cfg[key], model_obj)
                     continue
                 for k in self.cfg[key]:
                     getattr(self, self.cfg_mapping[key])[k] = self.cfg[key][k]
@@ -179,11 +203,22 @@ class TheoryConfig(object):
                     getattr(self, self.cfg_mapping[key])[k] = cfg[key][k]
         self.features = Feature(self)
 
-    def load_model(self, model_name):
-        model_obj = loader.load('model', cfg={'name': model_name})
+    def load_model(self, model_name, model_obj):
+        # model_obj = loader.load('model', cfg={'name': model_name})
         for k in self.model_cfg:
             if k in model_obj[model_name]:
                 self.model_cfg[k] = model_obj[model_name][k]
+        # 模型模板 feature: 段 (mt-07d8eb270e40 后继, 2026-11-22): 模型级
+        # 语义参数默认层 (q36-35b feature.moe_e_act_per_layer per-layer
+        # e_act) setdefault 进 feature_cfg。已初始化语义键 (fp8/precision/
+        # transformer_impl 等 defaults 全集) 天然不可被本层覆盖; run-conf
+        # feature: 同名键后写覆盖 (本层先于 __map__/update 的 run 写入)。
+        # 无本段模型 = 缺省 uniform 零漂; Feature.__map__ 只消费已知
+        # feature_map 键, 未知参数键跳过不进 tag 面。
+        _mf = model_obj[model_name].get('feature')
+        if isinstance(_mf, dict):
+            for k, v in _mf.items():
+                self.feature_cfg.setdefault(k, v)
 
     def set(self, attr, value):
         setattr(self, attr, value)
@@ -251,7 +286,7 @@ class TheoryConfig(object):
                 if self[k] != v:
                     self[k] = v
                     name += feature_names[k] + str(v)
-                    print(k, self[k], v, name)
+                    pass
         return name
 
     def check(self, hw=None):
@@ -281,6 +316,7 @@ class TheoryConfig(object):
             self.model_cfg['qk_head_dim'] = self.model_cfg['qk_nope_head_dim'] + self.model_cfg['qk_rope_head_dim']
         if self.model_cfg['num_query_groups'] != -1:
             self.model_cfg['gqa'] = True
+            self.model_cfg['num_kv_heads'] = self.model_cfg['num_query_groups']
             self.model_cfg['num_query_groups'] *= (2 + self.model_cfg['num_attention_heads'] / self.model_cfg['num_query_groups'])
             self.model_cfg['position_embedding_type'] = None
         if self.model_cfg['first_k_dense_replace'] != -1:

@@ -1,0 +1,177 @@
+# Trace op → theory basic-op mapping (megatron family)
+# Auto-merged from codeenv.yaml — do not duplicate keys across files.
+
+# DSA (DeepSeek Sparse Attention) indexer: Q·K^T + topk selection
+DSA::indexer_backward_wrapper:
+  type: std
+  basic: op::DSABwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+DSA::indexer_forward_wrapper:
+  type: std
+  basic: op::DSAFwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+# DSA topk: TRT-LLM radix top-K 多 pass (2026-10-08 semfill-v2 重映射
+# op::Topk→op::DSATopK: aten::topk io=2 单 pass 排序口径对 radix top-512
+# f32 多 pass 失真 ~5×, 详见 basic/DSA.yaml op::DSATopK)
+DSA::indexer_top_k_wrapper:
+  type: std
+  basic: op::DSATopK
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+DSA::sparse_attention_backward_wrapper:
+  type: std
+  basic: op::MLASparseBwd
+  causal: True
+  mapping: {'inputs': [0, 1, 2], 'outputs': [0]}
+
+DSA::sparse_attn_score_recompute_wrapper:
+  type: std
+  basic: op::DSAScoreRecompute
+  causal: True
+  mapping: {'inputs': [0], 'outputs': [0]}
+  '# note': 'DSA indexer KL-loss score 重算 (cudnn dsa_sparse_attn_score_recompute_kernel):
+    S281 签名 q<1,4096,64,512>bf16 + k<1,1024,512>bf16 + lse + topk_idx → target;
+    每 head-row QK^T + softmax over topk-512 (非 latent decompress, 原 op::MLASparseFwd 语义不符已修)'
+
+DSA::dense_indexer_backward_wrapper:
+  type: std
+  basic: op::DSABwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+DSA::local_to_global_wrapper:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+DSA::compactify_wrapper:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+DSA::sparse_indexer_score_recompute_wrapper:
+  type: std
+  basic: op::DSAFwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+DSA::dense_indexer_score_recompute_wrapper:
+  type: std
+  basic: op::DSAFwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+DSA::dense_attn_score_recompute_wrapper:
+  type: std
+  basic: op::AttnFwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+cudnn.DSA::indexer_backward_wrapper:
+  type: std
+  basic: op::DSABwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+cudnn.DSA::indexer_forward_wrapper:
+  type: std
+  basic: op::DSAFwd
+  causal: True
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+cudnn.DSA::indexer_top_k_wrapper:
+  type: std
+  basic: op::DSATopK
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+cudnn.DSA::sparse_attention_backward_wrapper:
+  type: std
+  basic: op::MLASparseBwd
+  causal: True
+  mapping: {'inputs': [0, 1, 2], 'outputs': [0]}
+
+cudnn.DSA::sparse_attn_score_recompute_wrapper:
+  type: std
+  basic: op::DSAScoreRecompute
+  causal: True
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+fla.modules.conv::causal_conv1d:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+fla.modules.l2norm::l2norm:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+megatron.core.fusions.fused_bias_swiglu::bias_swiglu:
+  type: std
+  basic: op::Silu
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+megatron.core.fusions.fused_bias_swiglu::swiglu:
+  type: std
+  basic: op::Silu
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+megatron.core.fusions.fused_bias_swiglu::swiglu_back:
+  type: std
+  basic: op::Silu
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+megatron.core.fusions.fused_bias_swiglu::weighted_swiglu:
+  type: std
+  basic: op::Silu
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+megatron.core.fusions.fused_bias_swiglu::weighted_swiglu_back:
+  type: std
+  basic: op::Silu
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+megatron.core.fusions.fused_mla_yarn_rope_apply::fused_apply_mla_rope_for_kv:
+  type: std
+  basic: op::Rope
+  mapping: {'inputs': [0, 1, 2, 3], 'outputs': [0]}
+
+megatron.core.fusions.fused_mla_yarn_rope_apply::fused_apply_mla_rope_for_q:
+  type: std
+  basic: op::Rope
+  mapping: {'inputs': [0, 1, 2], 'outputs': [0]}
+
+megatron.core.ssm.gated_delta_net::torch_chunk_gated_delta_rule:
+  type: framework
+
+megatron.core.transformer.experimental_attention_variant.csa::unfused_compressed_sparse_attn:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+megatron.core.transformer.experimental_attention_variant.dsa::unfused_dsa_fn:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0, 1, 2], 'outputs': [0]}
+
+megatron.core.transformer.experimental_attention_variant.dsa_kernels::dsa_sparse_attn:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+megatron.core.transformer.experimental_attention_variant.dsa_kernels::indexer_topk:
+  type: std
+  basic: op::Topk
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+# Module-path aliases (used by transformer.yaml)
+dpsk.top2_sum_gate:
+  basic: op::Base
+customer::grouped_gemm:
+  basic: op::GroupMM
+customer::nvte_cublas_gemm:
+  basic: op::MM

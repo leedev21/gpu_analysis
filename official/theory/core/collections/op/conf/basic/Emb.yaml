@@ -30,3 +30,6 @@ op::EmbeddingBwd:
     out0: params
   flops: 0
   io: 3
+  # 轮五簇②: bwd 稠密 grad_weight 写 + grad 聚合读 — 实测写流中位
+  # ~0.4×模型带宽 (69 行取证); scatter 原子竞争小词表行归 residual。
+  io_pattern: embed_dense_bwd

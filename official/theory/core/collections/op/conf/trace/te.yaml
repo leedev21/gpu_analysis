@@ -1,62 +1,355 @@
-te::fused_attn_fwd:
+te::clamped_dswiglu:
   type: std
-  basic: op::AttnFwd
+  basic: op::Silu
   mapping:
-    inputs: [12, 13, 14]
-    outputs: [0]
-  gpu_kernel: 
-te::fused_attn_bwd:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::clamped_swiglu:
   type: std
-  basic: op::AttnBwd
+  basic: op::Silu
   mapping:
-    inputs: [12, 13, 14, 15, 16]
-    outputs: [0, 1, 2]
-te::get_num_cublas_streams:
-  type: framework
-te::get_fused_attn_backend:
-  type: framework
-te::rmsnorm_fwd:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::fused_rope_backward:
   type: std
-  basic: op::RMSNormFwd
+  basic: op::Rope
   mapping:
-    inputs: [0, 1]
-    outputs: [0]
-  dtype: inputs_0
-  gpu_kernel: nvte_rmsnorm_fwd
-te::rmsnorm_bwd:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0
+te::fused_rope_forward:
   type: std
-  basic: op::RMSNormBwd
-  mapping: [0]
-  gpu_kernel: nvte_rmsnorm_bwd
-te::get_cudnn_version:
-  type: framework
+  basic: op::Rope
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0
+# bwd = fwd 同族 (score 的梯度 scatter/gather, tokens×topk) — 与
+# fused_topk_with_score_function_bwd 同口径 (2026-09-28 G1 对齐)
+te::fused_score_for_moe_aux_loss_bwd:
+  type: std
+  basic: op::Topk
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
 te::generic_gemm:
   type: std
   basic: op::MM
   gpu_kernel: nvte_cublas_gemm_scaled
   mapping:
-    inputs: [2, 0]
+    inputs:
+    - 2
+    - 0
+    outputs:
+    - 0
+te::get_cudnn_version:
+  type: framework
+te::get_fused_attn_backend:
+  type: framework
+te::get_num_cublas_streams:
+  type: framework
+te::layernorm_bwd:
+  type: std
+  basic: op::LayerNormBwd
+  mapping:
+  - 0
+te::layernorm_fwd:
+  type: std
+  basic: op::LayerNormFwd
+  mapping:
+    inputs: [0]
     outputs: [0]
-# te::te_general_grouped_gemm:
-#   gpu_kernel: nvte_multi_stream_cublas_gemm
-
-# te::quantize:
-#   gpu_kernel: nvte_quantize_v2
-# te::split_quantize
-
-
-# te::multi_tensor_adam:
-#   gpu_kernel: nvte_multi_tensor_adam_cuda
-# te::multi_tensor_scale:
-#   gpu_kernel: nvte_multi_tensor_scale_cuda
-# te::multi_tensor_l2norm:
-#   gpu_kernel: nvte_multi_tensor_l2norm_cuda
-
-# te::fused_topk_with_score_function_fwd:
-# te::fused_score_for_moe_aux_loss_fwd:
-# te::fused_moe_aux_loss_fwd:
-# te::fused_moe_aux_loss_bwd:
-# te::fused_score_for_moe_aux_loss_bwd:
-# te::fused_topk_with_score_function_bwd:
-# te::scaled_masked_softmax_backward:
-# te::scaled_masked_softmax_forward:
+te::multi_tensor_adam:
+  type: std
+  basic: op::Adam
+  mapping:
+    inputs:
+    - 2
+    outputs: []
+te::multi_tensor_l2norm:
+  type: std
+  basic: op::L2Norm
+  mapping:
+    inputs:
+    - 2
+    outputs: []
+te::multi_tensor_scale:
+  type: std
+  basic: op::Scale
+  mapping:
+    inputs:
+    - 2
+    outputs: []
+te::permute_mask_map_fwd_bwd:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::rmsnorm_bwd:
+  basic: op::RMSNormBwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::rmsnorm_fwd:
+  basic: op::RMSNormFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::splits_to_offsets:
+  type: std
+  basic: op::DTE
+te::scaled_masked_softmax_backward:
+  type: std
+  basic: op::SoftmaxBwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::scaled_masked_softmax_forward:
+  type: std
+  basic: op::Softmax
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::te_general_grouped_gemm:
+  type: std
+  basic: op::GroupMM
+  gpu_kernel: matmul400_bias_l2 (fc1) / matmul400_l2 (fc2)
+  mapping:
+    inputs:
+    - 0
+    - 2
+    - 4
+    outputs:
+    - 0
+te::te_general_grouped_gemm_for_discrete_in:
+  type: std
+  basic: op::GroupMM
+te::te_general_grouped_gemm_for_discrete_out:
+  type: std
+  basic: op::GroupMM
+te_moe::chunk_sort_bwd:
+  type: std
+  basic: op::ChunkSortBwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te_moe::chunk_sort_fwd:
+  type: std
+  basic: op::ChunkSortFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te_moe::permute_mask_map_bwd:
+  type: std
+  basic: op::ScatterDTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te_moe::permute_mask_map_fwd:
+  type: std
+  basic: op::ScatterDTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te_moe::unpermute_mask_map_bwd_no_probs:
+  type: std
+  basic: op::ScatterDTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te_moe::unpermute_mask_map_fwd:
+  type: std
+  basic: op::ScatterDTE
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::fp8_block_scaling_compute_partial_amax:
+  type: framework
+te::fp8_block_scaling_partial_cast:
+  type: framework
+te::fp8_transpose:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs: [0]
+    outputs: [0]
+te::multi_tensor_adam_param_remainder:
+  type: framework
+te::quantize:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs: [0]
+    outputs: [0]
+te::split_quantize:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs: [0]
+    outputs: [0]
+te::thd_get_partitioned_indices:
+  type: std
+  basic: op::DTE
+te::thd_grad_correction:
+  type: std
+  basic: op::DTE
+te::thd_out_correction:
+  type: std
+  basic: op::DTE
+te::thd_read_half_tensor:
+  type: std
+  basic: op::DTE
+te::nvte_rmsnorm_fwd:
+  basic: op::RMSNormFwd
+te::nvte_rmsnorm_bwd:
+  basic: op::RMSNormBwd
+te::nvte_cublas_gemm:
+  basic: op::MM
+te::FlashAttnVarlenFunc:
+  basic: op::AttnFwd
+te::FlashAttnVarlenFuncBackward:
+  basic: op::AttnBwd
+te::FusedRoPEFunc:
+  basic: op::Rope
+te::FusedRoPEFuncBackward:
+  basic: op::Rope
+customer::FusedRoPEFunc:
+  basic: op::Rope
+customer::FusedRoPEFuncBackward:
+  basic: op::Rope
+customer::fused_rope_forward:
+  basic: op::Rope
+customer::fused_rope_backward:
+  basic: op::Rope
+customer::fused_rotary_positional_embedding.forward:
+  basic: op::Rope
+customer::fused_rotary_positional_embedding.backward:
+  basic: op::Rope
+apex::fused_rotary_positional_embedding.forward:
+  basic: op::Rope
+apex::fused_rotary_positional_embedding.backward:
+  basic: op::Rope
+  type: framework
+apex:fused_weight_gradient_mlp_cuda::wgrad_gemm_accum_fp32:
+  type: std
+  basic: op::MM
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0
+te::fused_attn_bwd:
+  type: std
+  basic: op::AttnBwd
+  causal: true
+  layout: SBHD
+  mapping:
+    inputs:
+    - 19
+    - 20
+    - 21
+    - 22
+    - 23
+    outputs:
+    - 0
+    - 1
+    - 2
+te::fused_topk_with_score_function_fwd:
+  type: std
+  basic: op::Topk
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::fused_topk_with_score_function_bwd:
+  type: std
+  basic: op::Topk
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    - 3
+    outputs: []
+te::fused_moe_aux_loss_fwd:
+  type: std
+  basic: op::MoEAuxLossFwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs: []
+te::fused_moe_aux_loss_bwd:
+  type: std
+  basic: op::MoEAuxLossBwd
+  mapping:
+    inputs:
+    - 1
+    outputs: []
+te::fused_score_for_moe_aux_loss_fwd:
+  type: std
+  basic: op::Topk
+  mapping:
+  - 0
+te::layernorm_linear_fwd:
+  type: std
+  basic: op::LayerNormLinearFwd
+  mapping:
+    inputs:
+    - 0
+    outputs:
+    - 0
+te::layernorm_linear_bwd:
+  type: std
+  basic: op::LayerNormLinearBwd
+  mapping:
+  - 0
+triton::cross_entropy_kernel:
+  type: std
+  basic: op::CE
+  mapping:
+  - 0
+te::fused_attn_fwd:
+  type: std
+  basic: op::AttnFwd
+  causal: true
+  layout: SBHD
+  mapping:
+  - 16
+  - 17
+  - 18

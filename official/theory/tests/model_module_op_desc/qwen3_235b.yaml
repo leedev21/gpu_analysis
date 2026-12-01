@@ -1,0 +1,1578 @@
+model:
+  name: Qwen3_235B_A22B
+  size: 235B
+  num_layers: 94
+  hidden_size: 4096
+  num_attention_heads: 64
+  attention_type: multihead
+  experimental_attention_variant: null
+  first_k_dense_replace: 0
+  n_routed_experts: 128
+  moe_router_topk: 8
+  n_shared_experts: 0
+  vocab_size: 152064
+theory_output:
+  iteration-time: 1.06169
+  MFU%: 6.11
+  tflops_per_sec_per_device: 46.2
+  tokens_per_sec_per_device: 3858.0
+  per_mb_ms: 1061.690306
+  step_wall_ms: 1061.690306
+  bubble: 0.0
+  n_dense_layers: 0
+  n_moe_layers: 94
+  moe_overlap: false
+modules:
+- metric_key: embedding_fwd
+  description: Embedding (fwd)
+  latency_ms: 0.043943
+- metric_key: embedding_bwd
+  description: Embedding (bwd)
+  latency_ms: 0.129829
+- metric_key: post_loss_fwd
+  description: Post-loss (fwd)
+  latency_ms: 12.796568
+- metric_key: post_loss_bwd
+  description: Post-loss (bwd)
+  latency_ms: 22.466824
+- metric_key: dense_attention_fwd
+  description: Dense Attention (fwd)
+  latency_ms: 3.732955
+- metric_key: dense_attention_bwd
+  description: Dense Attention (bwd)
+  latency_ms: 4.879611
+- metric_key: moe_attention_fwd
+  description: MoE Attention (fwd)
+  latency_ms: 3.732955
+- metric_key: moe_attention_bwd
+  description: MoE Attention (bwd)
+  latency_ms: 4.879611
+- metric_key: moe_experts_fwd
+  description: MoE Experts (fwd)
+  latency_ms: 0.890329
+- metric_key: moe_experts_bwd
+  description: MoE Experts (bwd)
+  latency_ms: 1.414692
+module_list:
+- metric_key: embedding_fwd
+  latency_ms: 0.043943
+  op_list:
+  - trace_op_name: aten::embedding
+    base_op_name: op::EmbeddingFwd
+    shape: &id007
+    - 4096
+    - 152064
+    - 4096
+    latency_ms: 0.043943
+  - trace_op_name: aten::add_
+    base_op_name: op::Add
+    shape: &id057
+    - 4096
+    - 4096
+    latency_ms: 0.064915
+- metric_key: embedding_bwd
+  latency_ms: 0.129829
+  op_list:
+  - trace_op_name: aten::embedding_dense_backward
+    base_op_name: op::EmbeddingBwd
+    shape: &id058
+    - 4096
+    - 152064
+    - 4096
+    latency_ms: 0.064915
+- metric_key: post_loss_fwd
+  latency_ms: 12.796568
+  op_list:
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id001
+    - 4096
+    - 4096
+    - 9216
+    latency_ms: 0.456494
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id004
+    - 4096
+    - 4096
+    - 3072
+    latency_ms: 0.153498
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id038
+    - 4096
+    - 4096
+    - 152064
+    latency_ms: 7.501149
+  - trace_op_name: aten::copy_
+    base_op_name: op::DTE
+    shape: &id039
+    - 4096
+    - 152064
+    latency_ms: 1.559135
+  - trace_op_name: aten::_log_softmax
+    base_op_name: op::Base
+    shape: &id040
+    - 4096
+    - 152064
+    latency_ms: 1.559135
+  - trace_op_name: aten::nll_loss_forward
+    base_op_name: framework
+    shape: null
+    latency_ms: 0
+  - trace_op_name: aten::ne
+    base_op_name: unknown
+    shape: &id041
+    - 4096
+    latency_ms: 0.00201
+  - trace_op_name: aten::sum
+    base_op_name: op::Sum
+    shape: &id042
+    - 4096
+    latency_ms: 0.00201
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape: &id044
+    - 1
+    latency_ms: 0.002
+  - trace_op_name: aten::div
+    base_op_name: op::Div
+    shape: &id045
+    - 1
+    latency_ms: 0.002
+  - trace_op_name: aten::argmax
+    base_op_name: op::Base
+    shape: &id047
+    - 4096
+    - 152064
+    latency_ms: 1.559135
+  - trace_op_name: aten::copy_
+    base_op_name: op::DTE
+    shape:
+    - 4096
+    - 152064
+    latency_ms: 1.559135
+  - trace_op_name: aten::copy_
+    base_op_name: op::DTE
+    shape:
+    - 4096
+    - 152064
+    latency_ms: 1.559135
+  - trace_op_name: aten::copy_
+    base_op_name: op::DTE
+    shape:
+    - 4096
+    - 152064
+    latency_ms: 1.559135
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape:
+    - 1
+    latency_ms: 0.002
+  - trace_op_name: aten::div
+    base_op_name: op::Div
+    shape:
+    - 1
+    latency_ms: 0.002
+  - trace_op_name: aten::div
+    base_op_name: op::Div
+    shape:
+    - 1
+    latency_ms: 0.002
+  - trace_op_name: aten::div
+    base_op_name: op::Div
+    shape:
+    - 1
+    latency_ms: 0.002
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape:
+    - 4096
+    - 4096
+    - 152064
+    latency_ms: 7.501149
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape:
+    - 4096
+    - 4096
+    - 152064
+    latency_ms: 7.501149
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id005
+    - 4096
+    - 4096
+    - 3072
+    latency_ms: 0.153498
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id006
+    - 4096
+    - 4096
+    - 3072
+    latency_ms: 0.153498
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id002
+    - 4096
+    - 4096
+    - 9216
+    latency_ms: 0.456494
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id003
+    - 4096
+    - 4096
+    - 9216
+    latency_ms: 0.456494
+- metric_key: post_loss_bwd
+  latency_ms: 22.466824
+  op_list:
+  - trace_op_name: aten::_log_softmax_backward_data
+    base_op_name: op::Base
+    shape: &id048
+    - 4096
+    - 152064
+    latency_ms: 1.559135
+  - trace_op_name: aten::nll_loss_backward
+    base_op_name: framework
+    shape: null
+    latency_ms: 0
+- metric_key: moe_attention_fwd
+  latency_ms: 3.732955
+  op_list:
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: *id001
+    latency_ms: 0.456494
+  - trace_op_name: te::FusedRoPEFunc
+    base_op_name: op::Rope
+    shape: &id008
+    - 64
+    - 4096
+    - 128
+    latency_ms: 0.085886
+  - trace_op_name: te::FusedRoPEFunc
+    base_op_name: op::Rope
+    shape: &id009
+    - 1
+    - 4096
+    - 128
+    latency_ms: 0.003311
+  - trace_op_name: aten::contiguous
+    base_op_name: op::DTE
+    shape: &id011
+    - 1
+    - 4096
+    - 128
+    latency_ms: 0.003311
+  - trace_op_name: te::FlashAttnVarlenFunc
+    base_op_name: op::AttnFwd
+    shape: &id012
+    - 1
+    - 4096
+    - 128
+    - -1
+    - 64
+    - 16
+    - -1
+    latency_ms: 2.979956
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id013
+    - 4096
+    - 4096
+    - 4096
+    latency_ms: 0.203997
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape:
+    - 4096
+    - 4096
+    - 4096
+    latency_ms: 0.203997
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape:
+    - 4096
+    - 4096
+    - 4096
+    latency_ms: 0.203997
+  - trace_op_name: aten::cat
+    base_op_name: unknown
+    shape: &id053
+    - 1
+    - 4096
+    - 128
+    latency_ms: 0.004621
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: *id002
+    latency_ms: 0.456494
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: *id003
+    latency_ms: 0.456494
+- metric_key: moe_attention_bwd
+  latency_ms: 4.879611
+  op_list:
+  - trace_op_name: te::FlashAttnVarlenFuncBackward
+    base_op_name: op::AttnBwd
+    shape: &id054
+    - 1
+    - 4096
+    - 128
+    - -1
+    - 64
+    - 16
+    - -1
+    latency_ms: 3.464811
+  - trace_op_name: te::FusedRoPEFuncBackward
+    base_op_name: op::Rope
+    shape: &id055
+    - 1
+    - 4096
+    - 128
+    latency_ms: 0.003311
+  - trace_op_name: te::FusedRoPEFuncBackward
+    base_op_name: op::Rope
+    shape: &id056
+    - 64
+    - 4096
+    - 128
+    latency_ms: 0.085886
+- metric_key: moe_experts_fwd
+  latency_ms: 0.890329
+  op_list:
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: *id004
+    latency_ms: 0.153498
+  - trace_op_name: aten::silu
+    base_op_name: op::Silu
+    shape: &id015
+    - 4096
+    - 1536
+    latency_ms: 0.017729
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape: &id016
+    - 4096
+    - 1536
+    latency_ms: 0.025593
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id017
+    - 4096
+    - 1536
+    - 4096
+    latency_ms: 0.077749
+  - trace_op_name: aten::add
+    base_op_name: op::Add
+    shape: &id018
+    - 4096
+    - 1536
+    latency_ms: 0.025593
+  - trace_op_name: aten::linear
+    base_op_name: op::MM
+    shape: &id020
+    - 4096
+    - 4096
+    - 128
+    latency_ms: 0.024282
+  - trace_op_name: dpsk.top2_sum_gate
+    base_op_name: op::Base
+    shape: &id021
+    - 4096.0
+    - 4096.0
+    - 8.0
+    latency_ms: 0.021311
+  - trace_op_name: aten::sum
+    base_op_name: op::Sum
+    shape: &id022
+    - 4096
+    - 8
+    latency_ms: 0.002082
+  - trace_op_name: aten::div
+    base_op_name: op::Div
+    shape: &id023
+    - 4096
+    - 8
+    latency_ms: 0.002123
+  - trace_op_name: vllm::grouped_topk
+    base_op_name: op::Topk
+    shape: &id024
+    - 4096
+    - 4096
+    - 8
+    latency_ms: 0.044025
+  - trace_op_name: vllm::sgl_moe_align_block_size
+    base_op_name: op::DTE
+    shape: &id025
+    - 4096
+    - 8
+    - 64
+    - 8
+    - 764
+    latency_ms: 0.043943
+  - trace_op_name: c10d::all2all
+    base_op_name: op::Base
+    shape: &id027
+    - 4096
+    - 12288
+    latency_ms: 0
+  - trace_op_name: customer::grouped_gemm
+    base_op_name: op::GroupMM
+    shape: &id029
+    - 8
+    - 4096
+    - 4096
+    - 3072
+    latency_ms: 0.002
+  - trace_op_name: aten::silu
+    base_op_name: op::Silu
+    shape: &id030
+    - 32768
+    - 1536
+    latency_ms: 0.127829
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape: &id032
+    - 32768
+    - 1536
+    latency_ms: 0.190744
+  - trace_op_name: customer::grouped_gemm
+    base_op_name: op::GroupMM
+    shape: &id034
+    - 8
+    - 4096
+    - 1536
+    - 4096
+    latency_ms: 0.002
+  - trace_op_name: c10d::all2all
+    base_op_name: op::Base
+    shape:
+    - 4096
+    - 12288
+    latency_ms: 0
+  - trace_op_name: vllm::moe_sum
+    base_op_name: op::Base
+    shape: &id036
+    - 4096
+    - 8
+    - 1536
+    latency_ms: 0.064915
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape: &id037
+    - 4096
+    - 4096
+    latency_ms: 0.064915
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape:
+    - 4096
+    - 4096
+    latency_ms: 0.064915
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape:
+    - 4096
+    - 4096
+    latency_ms: 0.064915
+  - trace_op_name: vllm::moe_sum
+    base_op_name: op::Base
+    shape:
+    - 4096
+    - 8
+    - 1536
+    latency_ms: 0.064915
+  - trace_op_name: c10d::all2all
+    base_op_name: op::Base
+    shape:
+    - 4096
+    - 12288
+    latency_ms: 0
+  - trace_op_name: customer::grouped_gemm
+    base_op_name: op::GroupMM
+    shape:
+    - 8
+    - 4096
+    - 1536
+    - 4096
+    latency_ms: 0.002
+  - trace_op_name: customer::grouped_gemm
+    base_op_name: op::GroupMM
+    shape:
+    - 8
+    - 4096
+    - 1536
+    - 4096
+    latency_ms: 0.002
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape:
+    - 32768
+    - 1536
+    latency_ms: 0.190744
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape:
+    - 32768
+    - 1536
+    latency_ms: 0.190744
+  - trace_op_name: customer::grouped_gemm
+    base_op_name: op::GroupMM
+    shape:
+    - 8
+    - 4096
+    - 4096
+    - 3072
+    latency_ms: 0.002
+  - trace_op_name: customer::grouped_gemm
+    base_op_name: op::GroupMM
+    shape:
+    - 8
+    - 4096
+    - 4096
+    - 3072
+    latency_ms: 0.002
+  - trace_op_name: c10d::all2all
+    base_op_name: op::Base
+    shape:
+    - 4096
+    - 12288
+    latency_ms: 0
+  - trace_op_name: vllm::sgl_moe_align_block_size
+    base_op_name: op::DTE
+    shape:
+    - 4096
+    - 8
+    - 64
+    - 8
+    - 764
+    latency_ms: 0.043943
+  - trace_op_name: vllm::grouped_topk
+    base_op_name: op::Topk
+    shape:
+    - 4096
+    - 4096
+    - 8
+    latency_ms: 0.044025
+  - trace_op_name: aten::div
+    base_op_name: op::Div
+    shape:
+    - 4096
+    - 8
+    latency_ms: 0.002123
+  - trace_op_name: aten::sum
+    base_op_name: op::Sum
+    shape:
+    - 4096
+    - 8
+    latency_ms: 0.002082
+  - trace_op_name: dpsk.top2_sum_gate
+    base_op_name: op::Base
+    shape:
+    - 4096.0
+    - 4096.0
+    - 8.0
+    latency_ms: 0.021311
+  - trace_op_name: aten::linear
+    base_op_name: op::MM
+    shape:
+    - 4096
+    - 4096
+    - 128
+    latency_ms: 0.024282
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: &id050
+    - 4096
+    - 4096
+    - 1536
+    latency_ms: 0.077749
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape:
+    - 4096
+    - 4096
+    - 1536
+    latency_ms: 0.077749
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape:
+    - 4096
+    - 1536
+    latency_ms: 0.025593
+  - trace_op_name: aten::mul
+    base_op_name: op::Mul
+    shape:
+    - 4096
+    - 1536
+    latency_ms: 0.025593
+  - trace_op_name: aten::cat
+    base_op_name: unknown
+    shape: &id052
+    - 4096
+    - 1536
+    latency_ms: 0.033457
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: *id005
+    latency_ms: 0.153498
+  - trace_op_name: te::nvte_cublas_gemm
+    base_op_name: op::MM
+    shape: *id006
+    latency_ms: 0.153498
+- metric_key: moe_experts_bwd
+  latency_ms: 1.414692
+  op_list:
+  - trace_op_name: aten::silu_backward
+    base_op_name: op::Silu
+    shape: &id049
+    - 32768
+    - 1536
+    latency_ms: 0.127829
+  - trace_op_name: aten::silu_backward
+    base_op_name: op::Silu
+    shape: &id051
+    - 4096
+    - 1536
+    latency_ms: 0.017729
+ops:
+- trace_op_name: aten::embedding
+  base_op_name: op::EmbeddingFwd
+  shape: *id007
+  schema:
+  - weight:<VxH>, indices:<BxN> -> <BxNxH>
+  variables:
+    M: 4096
+    N: 4096
+    K: 152064
+  theory:
+    flops: null
+    io: 33554432.0
+    io_pattern: null
+    latency_us: 43.943
+    latency_ms: 0.043943
+  module_path: qwen3_235b > Embedding
+- trace_op_name: te::nvte_rmsnorm_fwd
+  base_op_name: op::RMSNormFwd
+  shape:
+  - 4096
+  - 4096
+  schema:
+  - in:<NxH>, weight:<H> -> <NxH>
+  - in:<NxH>, weight:<H> -> <HxN>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops:
+      1D:
+      - 134217728.0
+      SFU:
+      - 16777216.0
+    io: 33554432.0
+    io_pattern: null
+    latency_us: 43.943
+    latency_ms: 0.043943
+  module_path: qwen3_235b > CodeEnvDecoder > RMSNorm
+- trace_op_name: te::nvte_cublas_gemm
+  base_op_name: op::MM
+  shape: *id001
+  schema: &id014
+  - A:<MxK>, B:<KxN> -> <MxN>
+  - A:<MxK>, B:<NxK> -> <MxN>
+  - A:<KxM>, B:<KxN> -> <MxN>
+  - A:<KxM>, B:<NxK> -> <MxN>
+  - A:<MxK>, B:<NxKxB> -> <MxN>
+  - A:<KxBxM>, B:<KxN> -> <BxMxN>
+  variables:
+    M: 4096
+    N: 9216
+    K: 4096
+  theory:
+    flops: 309237645312.0
+    io: 92274688.0
+    io_pattern: null
+    latency_us: 456.494
+    latency_ms: 0.456494
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > ColumnParallelLinear > Gemm
+- trace_op_name: te::FusedRoPEFunc
+  base_op_name: op::Rope
+  shape: *id008
+  schema: &id010
+  - t:<NxH>, freqs:<H> -> <NxH>
+  - t:<NxH> -> <NxH>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 536870912.0
+    io: 67108864.0
+    io_pattern: strided
+    latency_us: 85.886
+    latency_ms: 0.085886
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > ROPE
+- trace_op_name: te::FusedRoPEFunc
+  base_op_name: op::Rope
+  shape: *id009
+  schema: *id010
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 8388608.0
+    io: 1048576.0
+    io_pattern: strided
+    latency_us: 3.311
+    latency_ms: 0.003311
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > ROPE
+- trace_op_name: aten::contiguous
+  base_op_name: op::DTE
+  shape: *id011
+  schema: &id026
+  - input:<NxKxH> -> <NxKxH>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 0.0
+    io: 1048576.0
+    io_pattern: null
+    latency_us: 3.311
+    latency_ms: 0.003311
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > SDPA
+- trace_op_name: te::FlashAttnVarlenFunc
+  base_op_name: op::AttnFwd
+  shape: *id012
+  schema:
+  - Q:<NxBxKxHqk>, K:<NxBxKxHqk>, V:<NxBxKxHv> -> <NxBxKxHv>
+  variables:
+    M: 4096
+    N: 128
+    K: 4096
+    B: 64
+  theory:
+    flops:
+      2D:
+      - 274877906944.0
+      - 274877906944.0
+      1D:
+      - 7516192768.0
+      SFU:
+      - 1073741824.0
+    io: 2382364672.0
+    io_pattern: null
+    latency_us: 2979.956
+    latency_ms: 2.979956
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > SDPA
+- trace_op_name: te::nvte_cublas_gemm
+  base_op_name: op::MM
+  shape: *id013
+  schema: *id014
+  variables:
+    M: 4096
+    N: 4096
+    K: 4096
+  theory:
+    flops: 137438953472.0
+    io: 50331648.0
+    io_pattern: null
+    latency_us: 203.997
+    latency_ms: 0.203997
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > RowParallelLinear > Gemm
+- trace_op_name: aten::add
+  base_op_name: op::Add
+  shape:
+  - 4096
+  - 4096
+  schema: &id019
+  - A:<BxNxH>, B:<BxNxH> -> <BxNxH>
+  - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<Scalar> -> <NxH>
+  - A:<NxH>, B:<H> -> <NxH>
+  - A:<H>, B:<H> -> <H>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 16777216.0
+    io: 50331648.0
+    io_pattern: null
+    latency_us: 64.915
+    latency_ms: 0.064915
+  module_path: qwen3_235b > CodeEnvDecoder > Add
+- trace_op_name: te::nvte_cublas_gemm
+  base_op_name: op::MM
+  shape: *id004
+  schema: *id014
+  variables:
+    M: 4096
+    N: 3072
+    K: 4096
+  theory:
+    flops: 103079215104.0
+    io: 41943040.0
+    io_pattern: null
+    latency_us: 153.498
+    latency_ms: 0.153498
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > SharedExperts > MLP > ColumnParallelLinear > Gemm
+- trace_op_name: aten::silu
+  base_op_name: op::Silu
+  shape: *id015
+  schema: &id031
+  - A:<NxH> -> <NxH>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops:
+      SFU:
+      - 6291456.0
+    io: 12582912.0
+    io_pattern: null
+    latency_us: 17.729
+    latency_ms: 0.017729
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > SharedExperts > MLP > Activation
+- trace_op_name: aten::mul
+  base_op_name: op::Mul
+  shape: *id016
+  schema: &id033
+  - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<H> -> <NxH>
+  - A:<H>, B:<H> -> <H>
+  - A:<BxNxH>, B:<BxNx1> -> <BxNxH>
+  - A:<NxH>, B:<Nx1> -> <NxH>
+  - A:<BxKxNxH>, B:<Scalar> -> <BxKxNxH>
+  - A:<BxNxH>, B:<Scalar> -> <BxNxH>
+  - A:<NxH>, B:<Scalar> -> <NxH>
+  - A:<H>, B:<Scalar> -> <H>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 6291456.0
+    io: 18874368.0
+    io_pattern: null
+    latency_us: 25.593
+    latency_ms: 0.025593
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > SharedExperts > MLP > Activation > Mul
+- trace_op_name: te::nvte_cublas_gemm
+  base_op_name: op::MM
+  shape: *id017
+  schema: *id014
+  variables:
+    M: 4096
+    N: 4096
+    K: 1536
+  theory:
+    flops: 51539607552.0
+    io: 29360128.0
+    io_pattern: null
+    latency_us: 77.749
+    latency_ms: 0.077749
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > SharedExperts > MLP > RowParallelLinear > Gemm
+- trace_op_name: aten::add
+  base_op_name: op::Add
+  shape: *id018
+  schema: *id019
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 6291456.0
+    io: 18874368.0
+    io_pattern: null
+    latency_us: 25.593
+    latency_ms: 0.025593
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > SharedExperts > MLP
+- trace_op_name: aten::linear
+  base_op_name: op::MM
+  shape: *id020
+  schema: *id014
+  variables:
+    M: 4096
+    N: 128
+    K: 4096
+  theory:
+    flops: 4294967296.0
+    io: 17825792.0
+    io_pattern: null
+    latency_us: 24.282
+    latency_ms: 0.024282
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > router.Gating
+- trace_op_name: dpsk.top2_sum_gate
+  base_op_name: op::Base
+  shape: *id021
+  schema: &id028
+  - grad:<NxH> -> <NxH>
+  variables: {}
+  theory:
+    flops: 425984.0
+    io: 1048576.0
+    io_pattern: null
+    latency_us: 21.311
+    latency_ms: 0.021311
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > router.TopKRouter
+- trace_op_name: aten::sum
+  base_op_name: op::Sum
+  shape: *id022
+  schema: &id043
+  - input:<BxNxKxMxH> -> <BxNx1xMxH>
+  - input:<NxKxH> -> <NxK>
+  - input:<NxKxH> -> <KxH>
+  - input:<NxH> -> <Nx1>
+  - input:<NxH> -> <N>
+  - input:<NxH> -> <H>
+  - input:<N> -> <1>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 32768.0
+    io: 65536.0
+    io_pattern: null
+    latency_us: 2.082
+    latency_ms: 0.002082
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > router.TopKRouter
+- trace_op_name: aten::div
+  base_op_name: op::Div
+  shape: *id023
+  schema: &id046
+  - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<Nx1> -> <NxH>
+  - A:<NxH>, B:<H> -> <NxH>
+  - A:<BxNxH>, B:<BxNx1> -> <BxNxH>
+  - A:<NxH>, B:<Nx1> -> <NxH>
+  - A:<BxNxH>, B:<Scalar> -> <BxNxH>
+  - A:<NxH>, B:<Scalar> -> <NxH>
+  - A:<H>, B:<Scalar> -> <H>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 32768.0
+    io: 98304.0
+    io_pattern: null
+    latency_us: 2.123
+    latency_ms: 0.002123
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > router.TopKRouter
+- trace_op_name: vllm::grouped_topk
+  base_op_name: op::Topk
+  shape: *id024
+  schema:
+  - A:<NxBxK> -> <NxBxTop>, <NxBxTop>
+  - A:<NxK> -> <NxTop>, <NxTop>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops:
+      SFU:
+      - 16809984.0
+    io: 33619968.0
+    io_pattern: null
+    latency_us: 44.025
+    latency_ms: 0.044025
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > router.TopKRouter
+- trace_op_name: vllm::sgl_moe_align_block_size
+  base_op_name: op::DTE
+  shape: *id025
+  schema: *id026
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 0.0
+    io: 33554432.0
+    io_pattern: null
+    latency_us: 43.943
+    latency_ms: 0.043943
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > router.TopKRouter
+- trace_op_name: c10d::all2all
+  base_op_name: op::Base
+  shape: *id027
+  schema: *id028
+  variables: {}
+  theory:
+    flops: null
+    io: 50331648.0
+    io_pattern: null
+    latency_us: 0
+    latency_ms: 0
+  module_path: qwen3_235b > CodeEnvDecoder > MOE
+- trace_op_name: customer::grouped_gemm
+  base_op_name: op::GroupMM
+  shape: *id029
+  schema: &id035
+  - A:<ExMxK>, B:<ExKxN> -> <ExMxN>
+  - A:<ExKxM>, B:<ExKxN> -> <ExMxN>
+  variables:
+    M: -1
+    N: -1
+    K: -1
+  theory:
+    flops: -2
+    io: 3
+    io_pattern: null
+    latency_us: 2.0
+    latency_ms: 0.002
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > RoutedExperts > Grouped_Gemm
+- trace_op_name: aten::silu
+  base_op_name: op::Silu
+  shape: *id030
+  schema: *id031
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops:
+      SFU:
+      - 50331648.0
+    io: 100663296.0
+    io_pattern: null
+    latency_us: 127.829
+    latency_ms: 0.127829
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > RoutedExperts > Activation
+- trace_op_name: aten::mul
+  base_op_name: op::Mul
+  shape: *id032
+  schema: *id033
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 50331648.0
+    io: 150994944.0
+    io_pattern: null
+    latency_us: 190.744
+    latency_ms: 0.190744
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > RoutedExperts > Activation > Mul
+- trace_op_name: customer::grouped_gemm
+  base_op_name: op::GroupMM
+  shape: *id034
+  schema: *id035
+  variables:
+    M: -1
+    N: -1
+    K: -1
+  theory:
+    flops: -2
+    io: 3
+    io_pattern: null
+    latency_us: 2.0
+    latency_ms: 0.002
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > RoutedExperts > Grouped_Gemm
+- trace_op_name: vllm::moe_sum
+  base_op_name: op::Base
+  shape: *id036
+  schema: *id028
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 50331648.0
+    io: 50331648.0
+    io_pattern: null
+    latency_us: 64.915
+    latency_ms: 0.064915
+  module_path: qwen3_235b > CodeEnvDecoder > MOE
+- trace_op_name: aten::mul
+  base_op_name: op::Mul
+  shape: *id037
+  schema: *id033
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 16777216.0
+    io: 50331648.0
+    io_pattern: null
+    latency_us: 64.915
+    latency_ms: 0.064915
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > Mul
+- trace_op_name: te::nvte_cublas_gemm
+  base_op_name: op::MM
+  shape: *id038
+  schema: *id014
+  variables:
+    M: 4096
+    N: 152064
+    K: 4096
+  theory:
+    flops: 5102421147648.0
+    io: 1262485504.0
+    io_pattern: null
+    latency_us: 7501.149
+    latency_ms: 7.501149
+  module_path: qwen3_235b > ColumnParallelLinear > Gemm
+- trace_op_name: aten::copy_
+  base_op_name: op::DTE
+  shape: *id039
+  schema: *id026
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 622854144.0
+    io: 1245708288.0
+    io_pattern: null
+    latency_us: 1559.135
+    latency_ms: 1.559135
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::_log_softmax
+  base_op_name: op::Base
+  shape: *id040
+  schema: *id028
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 5605687296.0
+    io: 1245708288.0
+    io_pattern: null
+    latency_us: 1559.135
+    latency_ms: 1.559135
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::nll_loss_forward
+  base_op_name: framework
+  shape: null
+  schema: framework
+  variables: {}
+  theory:
+    flops: 0
+    io: 0
+    io_pattern: null
+    latency_us: 0
+    latency_ms: 0
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::ne
+  base_op_name: unknown
+  shape: *id041
+  schema: null
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 4096.0
+    io: 8192.0
+    io_pattern: null
+    latency_us: 2.01
+    latency_ms: 0.00201
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::sum
+  base_op_name: op::Sum
+  shape: *id042
+  schema: *id043
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 4096.0
+    io: 8192.0
+    io_pattern: null
+    latency_us: 2.01
+    latency_ms: 0.00201
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::mul
+  base_op_name: op::Mul
+  shape: *id044
+  schema: *id033
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 1.0
+    io: 3.0
+    io_pattern: null
+    latency_us: 2.0
+    latency_ms: 0.002
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::div
+  base_op_name: op::Div
+  shape: *id045
+  schema: *id046
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 1.0
+    io: 3.0
+    io_pattern: null
+    latency_us: 2.0
+    latency_ms: 0.002
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::argmax
+  base_op_name: op::Base
+  shape: *id047
+  schema: *id028
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 0.0
+    io: 1245708288.0
+    io_pattern: null
+    latency_us: 1559.135
+    latency_ms: 1.559135
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::_log_softmax_backward_data
+  base_op_name: op::Base
+  shape: *id048
+  schema: *id028
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 4359979008.0
+    io: 1245708288.0
+    io_pattern: null
+    latency_us: 1559.135
+    latency_ms: 1.559135
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::nll_loss_backward
+  base_op_name: framework
+  shape: null
+  schema: framework
+  variables: {}
+  theory:
+    flops: 0
+    io: 0
+    io_pattern: null
+    latency_us: 0
+    latency_ms: 0
+  module_path: qwen3_235b > Loss
+- trace_op_name: aten::silu_backward
+  base_op_name: op::Silu
+  shape: *id049
+  schema: *id031
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops:
+      SFU:
+      - 50331648.0
+    io: 100663296.0
+    io_pattern: null
+    latency_us: 127.829
+    latency_ms: 0.127829
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > RoutedExperts > Activation
+- trace_op_name: te::nvte_cublas_gemm
+  base_op_name: op::MM
+  shape: *id050
+  schema: *id014
+  variables:
+    M: 4096
+    N: 1536
+    K: 4096
+  theory:
+    flops: 51539607552.0
+    io: 29360128.0
+    io_pattern: null
+    latency_us: 77.749
+    latency_ms: 0.077749
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > SharedExperts > MLP > RowParallelLinear > Gemm
+- trace_op_name: aten::silu_backward
+  base_op_name: op::Silu
+  shape: *id051
+  schema: *id031
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops:
+      SFU:
+      - 6291456.0
+    io: 12582912.0
+    io_pattern: null
+    latency_us: 17.729
+    latency_ms: 0.017729
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > SharedExperts > MLP > Activation
+- trace_op_name: aten::cat
+  base_op_name: unknown
+  shape: *id052
+  schema: null
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 0.0
+    io: 25165824.0
+    io_pattern: null
+    latency_us: 33.457
+    latency_ms: 0.033457
+  module_path: qwen3_235b > CodeEnvDecoder > MOE > SharedExperts > MLP
+- trace_op_name: te::nvte_rmsnorm_bwd
+  base_op_name: op::RMSNormBwd
+  shape:
+  - 4096
+  - 4096
+  schema:
+  - grad:<NxH> -> <NxH>, <H>
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops:
+      1D:
+      - 150994944.0
+      SFU:
+      - 16777216.0
+    io: 50331648.0
+    io_pattern: null
+    latency_us: 64.915
+    latency_ms: 0.064915
+  module_path: qwen3_235b > CodeEnvDecoder > RMSNorm
+- trace_op_name: aten::fill_
+  base_op_name: unknown
+  shape:
+  - 4096
+  - 4096
+  schema: null
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 0.0
+    io: 16777216.0
+    io_pattern: null
+    latency_us: 22.972
+    latency_ms: 0.022972
+  module_path: qwen3_235b > CodeEnvDecoder > RMSNorm
+- trace_op_name: aten::cat
+  base_op_name: unknown
+  shape: *id053
+  schema: null
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 0.0
+    io: 2097152.0
+    io_pattern: null
+    latency_us: 4.621
+    latency_ms: 0.004621
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > SDPA
+- trace_op_name: te::FlashAttnVarlenFuncBackward
+  base_op_name: op::AttnBwd
+  shape: *id054
+  schema:
+  - <NxBxKxHqk>, <NxBxKxHqk>, <NxBxKxHv>, <NxBxKxHv>, <NxBxKxHv> -> <NxBxKxHqk>, <NxBxKxHqk>, <NxBxKxHv>
+  variables:
+    M: 4096
+    N: 128
+    K: 4096
+    B: 64
+  theory:
+    flops:
+      2D:
+      - 1099511627776.0
+      - 549755813888.0
+      1D:
+      - 7516192768.0
+      SFU:
+      - 1073741824.0
+    io: 2382364672.0
+    io_pattern: null
+    latency_us: 3464.811
+    latency_ms: 3.464811
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > SDPA
+- trace_op_name: te::FusedRoPEFuncBackward
+  base_op_name: op::Rope
+  shape: *id055
+  schema: *id010
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 8388608.0
+    io: 1048576.0
+    io_pattern: strided
+    latency_us: 3.311
+    latency_ms: 0.003311
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > ROPE
+- trace_op_name: te::FusedRoPEFuncBackward
+  base_op_name: op::Rope
+  shape: *id056
+  schema: *id010
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 536870912.0
+    io: 67108864.0
+    io_pattern: strided
+    latency_us: 85.886
+    latency_ms: 0.085886
+  module_path: qwen3_235b > CodeEnvDecoder > Attention > ROPE
+- trace_op_name: aten::add_
+  base_op_name: op::Add
+  shape: *id057
+  schema: *id019
+  variables:
+    M: -1
+    N: -1
+  theory:
+    flops: 16777216.0
+    io: 50331648.0
+    io_pattern: null
+    latency_us: 64.915
+    latency_ms: 0.064915
+  module_path: qwen3_235b > Embedding
+- trace_op_name: aten::embedding_dense_backward
+  base_op_name: op::EmbeddingBwd
+  shape: *id058
+  schema:
+  - grad_output:<BxNxH>, indices:<BxN> -> <VxH>
+  variables:
+    M: 4096
+    N: 4096
+    K: 152064
+  theory:
+    flops: null
+    io: 50331648.0
+    io_pattern: null
+    latency_us: 64.915
+    latency_ms: 0.064915
+  module_path: qwen3_235b > Embedding
+measured:
+  H20:
+    flat:
+      embedding_fwd: 2.248694
+      embedding_bwd: 35.443427
+      post_loss_fwd: 37.287959
+      post_loss_bwd: 75.276147
+      dataloader: 9.343666
+      step_end_optimizer: 54.306591
+      iter_mbs_itv_ms: 4.78231
+    by_axis:
+      attention:
+        cp_1:
+          moe_attention_fwd: 7.163623
+          moe_attention_bwd: 14.894617
+        cp_4: null
+        cp_8:
+          moe_attention_fwd: 9.7301
+          moe_attention_bwd: 18.0729
+        cp_32:
+          moe_attention_fwd: 28.7
+          moe_attention_bwd: 56.6
+      attention_core:
+        cp_1:
+          block_fwd: 2.1
+          fa_fwd: 2.1
+          block_bwd: 2.1
+          fa_bwd: 2.1
+        cp_8:
+          block_fwd: 0.51
+          fa_fwd: 0.22
+          block_bwd: 0.96
+          fa_bwd: 0.58
+        cp_32:
+          block_fwd: 0.61
+          fa_fwd: 0.31
+          block_bwd: 1.05
+          fa_bwd: 0.57
+      moe_experts:
+        epd_2: null
+        epd_4:
+          moe_experts_fwd: 9.049749
+          moe_experts_bwd: 18.45209
+        epd_8: null
+      dispatch_combine:
+        ep_1: null
+        ep_8:
+          dispatch_fwd: 0.952895
+          dispatch_bwd: 1.105093
+          combine: 1.038679
+        ep_32:
+          dispatch_fwd: 3.58
+          dispatch_bwd: 3.6
+          combine: 2.7
+        ep_64: null
+      task:
+        task_pretrain:
+          step_prefix: 5.450381
+        task_sft:
+          step_prefix: 72.4982
+    reference:
+      clipped:
+        iteration-time: 2.8742788076400756
+        MFU%: 78.14061715917528
+        tflops_per_sec_per_device: 115.64811339557941
+        tokens_per_sec_per_device: 2850.106252123132
+        dense_layer_fwd: 1.0990539327263833
+        moe_layer_fwd: 16.11915170152982
+        dense_layer_bwd: 1.0990539327263833
+        moe_layer_bwd: 33.19015474319458
+      full_layer:
+        iteration-time: 10.018370594627886
+        MFU%: 81.78901870213188
+        tflops_per_sec_per_device: 121.04774767915518
+        tokens_per_sec_per_device: 3270.7913617780387
+        moe_layer_fwd: 16.11915170152982
+        moe_layer_bwd: 33.19015474319458
+  GCU:
+    flat:
+      embedding_fwd: 11
+      embedding_bwd: 2.5
+      post_loss_fwd: 22.4669
+      post_loss_bwd: 37.2793
+      dataloader: 9.343666
+      step_end_optimizer: 62.2226
+      iter_mbs_itv_ms: 3.5566
+    by_axis:
+      attention:
+        cp_1:
+          moe_attention_fwd: 5
+          moe_attention_bwd: 11
+        cp_4: null
+        cp_8:
+          moe_attention_fwd: 9
+          moe_attention_bwd: 16
+        cp_32:
+          moe_attention_fwd: 20
+          moe_attention_bwd: 27
+      attention_core:
+        cp_1:
+          block_fwd: 2.03
+          fa_fwd: 2.03
+          block_bwd: 4.1
+          fa_bwd: 4.1
+        cp_8:
+          block_fwd: 0.5
+          fa_fwd: 0.22
+          block_bwd: 0.96
+          fa_bwd: 0.58
+        cp_32:
+          block_fwd: 0.51
+          fa_fwd: 0.2
+          block_bwd: 0.7
+          fa_bwd: 0.5
+      moe_experts:
+        epd_2: null
+        epd_4:
+          moe_experts_fwd: 4.8
+          moe_experts_bwd: 9.8
+        epd_8: null
+      dispatch_combine:
+        ep_1: null
+        ep_8:
+          dispatch_fwd: 1.75
+          dispatch_bwd: 1.2
+          combine: 1.4
+        ep_32:
+          dispatch_fwd: 1.75
+          dispatch_bwd: 2.0
+          combine: 1.8
+        ep_64: null
+      task:
+        task_pretrain:
+          step_prefix: 9.6764
+        task_sft:
+          step_prefix: 94.9866

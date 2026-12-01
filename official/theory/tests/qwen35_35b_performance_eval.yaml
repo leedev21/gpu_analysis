@@ -1,0 +1,329 @@
+model:
+  name: Qwen3_5_35B
+  num_layers: 40
+  linear_attention_freq: 4
+  gdn_layers: 30
+  fa_layers: 10
+  gdn_ratio: 30/40
+  fa_ratio: 10/40
+results:
+  H100PCIE:
+    hardware: H100PCIE
+    theory_output:
+      iteration-time: 10.730242
+      MFU%: 0.65
+      tflops_per_sec_per_device: 4.9
+      tokens_per_sec_per_device: 3053.8
+      per_mb_ms: 1333.719863
+      step_wall_ms: 10719.166207
+      bubble: 0.0
+      n_dense_layers: 0
+      n_moe_layers: 40
+    module_metrics:
+      embedding_fwd: 25.45294
+      embedding_bwd: 0.066915
+      post_loss_fwd: 21.399875
+      post_loss_bwd: 14.161191
+      moe_attention_fwd: 30.091316
+      moe_attention_bwd: 64.259652
+      moe_experts_fwd: 34.685629
+      moe_experts_bwd: 53.321028
+      dispatch_fwd: 270.433178
+      dispatch_bwd: 276.305203
+      combine: 271.771469
+    module_list:
+      embedding:
+        latency_ms: 25.45294
+        num_layers: 1
+      RMSNorm:
+        latency_ms: 0.918861
+        num_layers: 1
+      SiluMul:
+        latency_ms: 1.183718
+        num_layers: 1
+      moe_attention:
+        latency_ms: 17.260642
+        num_layers: 30
+      Add:
+        latency_ms: 1.338291
+        num_layers: 1
+      dispatch:
+        latency_ms: 270.433178
+        num_layers: 1
+      SiluMulWeight:
+        latency_ms: 0.029661
+        num_layers: 1
+      moe_experts:
+        latency_ms: 34.655968
+        num_layers: 1
+      combine:
+        latency_ms: 136.55488
+        num_layers: 1
+      CodeEnvDecoder:
+        latency_ms: 474.671355
+        num_layers: 40.0
+      post_loss:
+        latency_ms: 21.399875
+        num_layers: 1
+      qwen3_5_35b:
+        latency_ms: 521.524169
+        num_layers: 1
+  H20SXM:
+    hardware: H20SXM
+    theory_output:
+      iteration-time: 6.122268
+      MFU%: 5.8
+      tflops_per_sec_per_device: 8.59
+      tokens_per_sec_per_device: 5352.26
+      per_mb_ms: 757.723209
+      step_wall_ms: 6111.192973
+      bubble: 0.0
+      n_dense_layers: 0
+      n_moe_layers: 40
+    module_metrics:
+      embedding_fwd: 2.839816
+      embedding_bwd: 0.035457
+      post_loss_fwd: 38.92558
+      post_loss_bwd: 63.515881
+      moe_attention_fwd: 59.241623
+      moe_attention_bwd: 243.917397
+      moe_experts_fwd: 77.180725
+      moe_experts_bwd: 143.772335
+      dispatch_fwd: 30.985023
+      dispatch_bwd: 33.921035
+      combine: 31.694168
+    module_list:
+      embedding:
+        latency_ms: 2.839816
+        num_layers: 1
+      RMSNorm:
+        latency_ms: 0.49943
+        num_layers: 1
+      SiluMul:
+        latency_ms: 0.711859
+        num_layers: 1
+      moe_attention:
+        latency_ms: 22.381065
+        num_layers: 30
+      Add:
+        latency_ms: 0.709146
+        num_layers: 1
+      dispatch:
+        latency_ms: 30.985023
+        num_layers: 1
+      SiluMulWeight:
+        latency_ms: 0.01983
+        num_layers: 1
+      moe_experts:
+        latency_ms: 77.160895
+        num_layers: 1
+      combine:
+        latency_ms: 16.201657
+        num_layers: 1
+      CodeEnvDecoder:
+        latency_ms: 185.057203
+        num_layers: 40.0
+      post_loss:
+        latency_ms: 38.92558
+        num_layers: 1
+      qwen3_5_35b:
+        latency_ms: 226.822599
+        num_layers: 1
+  GCU400:
+    hardware: GCU400
+    theory_output:
+      iteration-time: 4.165826
+      MFU%: 3.65
+      tflops_per_sec_per_device: 12.62
+      tokens_per_sec_per_device: 7865.91
+      per_mb_ms: 513.167959
+      step_wall_ms: 4154.750976
+      bubble: 0.0
+      n_dense_layers: 0
+      n_moe_layers: 40
+    module_metrics:
+      embedding_fwd: 3.198147
+      embedding_bwd: 0.042953
+      post_loss_fwd: 21.190549
+      post_loss_bwd: 26.424565
+      moe_attention_fwd: 44.233158
+      moe_attention_bwd: 138.828676
+      moe_experts_fwd: 50.02916
+      moe_experts_bwd: 83.734415
+      dispatch_fwd: 35.1265
+      dispatch_bwd: 38.388736
+      combine: 35.98555
+    module_list:
+      embedding:
+        latency_ms: 3.198147
+        num_layers: 1
+      RMSNorm:
+        latency_ms: 0.81793
+        num_layers: 1
+      SiluMul:
+        latency_ms: 1.004288
+        num_layers: 1
+      moe_attention:
+        latency_ms: 16.587933
+        num_layers: 30
+      Add:
+        latency_ms: 0.859051
+        num_layers: 1
+      dispatch:
+        latency_ms: 35.1265
+        num_layers: 1
+      SiluMulWeight:
+        latency_ms: 0.030923
+        num_layers: 1
+      moe_experts:
+        latency_ms: 49.998238
+        num_layers: 1
+      combine:
+        latency_ms: 18.4223
+        num_layers: 1
+      CodeEnvDecoder:
+        latency_ms: 149.795107
+        num_layers: 40.0
+      post_loss:
+        latency_ms: 21.190549
+        num_layers: 1
+      qwen3_5_35b:
+        latency_ms: 174.183802
+        num_layers: 1
+model_benchmark_reference:
+  H20:
+    flat:
+      embedding_fwd: 2.901625
+      embedding_bwd: 0.144083
+      post_loss_fwd: 39.282625
+      post_loss_bwd: 68.37725
+      dataloader: 11.075511
+      step_end_optimizer: 20.222315
+      iter_mbs_itv_ms: 3.855746
+      step_prefix: 2.195
+    by_axis:
+      attention:
+        cp_1:
+          moe_attention_fwd: 4.970549
+          moe_attention_bwd: 7.026244
+        cp_4: null
+        cp_8: null
+        cp_32: null
+      attention_core:
+        cp_1:
+          block_fwd: 1.739585
+          fa_fwd: 1.739585
+          block_bwd: 1.983908
+          fa_bwd: 1.974485
+        cp_8: null
+        cp_32: null
+      moe_experts:
+        epd_2: null
+        epd_4: null
+        epd_8: null
+        epd_16:
+          moe_experts_fwd: 2.095006
+          moe_experts_bwd: 3.634134
+      dispatch_combine:
+        ep_1: null
+        ep_8:
+          dispatch_fwd: 2.378267
+          dispatch_bwd: 0.635711
+          combine: 0.72423
+        ep_16: null
+        ep_32: null
+      task:
+        task_pretrain:
+          step_prefix: 2.194765
+        task_sft: null
+        task_vlsft: null
+  GCU:
+    flat:
+      embedding_fwd: 2.901619
+      embedding_bwd: 0.144083
+      post_loss_fwd: 20
+      post_loss_bwd: 36
+      dataloader: 11.075511
+      step_end_optimizer: 20.222315
+      iter_mbs_itv_ms: 3.855746
+    by_axis:
+      attention:
+        cp_1:
+          moe_attention_fwd: 3
+          moe_attention_bwd: 5.5
+        cp_4: null
+        cp_8: null
+        cp_32: null
+      attention_core:
+        cp_1:
+          block_fwd: 1.0
+          fa_fwd: 1.0
+          block_bwd: 1.983908
+          fa_bwd: 1.974485
+        cp_8: null
+        cp_32: null
+      moe_experts:
+        epd_2: null
+        epd_4: null
+        epd_8: null
+        epd_16:
+          moe_experts_fwd: 1.22
+          moe_experts_bwd: 2.5
+      dispatch_combine:
+        ep_1: null
+        ep_8:
+          dispatch_fwd: 2.378267
+          dispatch_bwd: 0.635711
+          combine: 0.72423
+        ep_16: null
+        ep_32: null
+      task:
+        task_pretrain:
+          step_prefix: 2.194765
+        task_sft: null
+        task_vlsft: null
+  H20-96:
+    reference:
+      clipped:
+        iteration-time: 1.5435599509015447
+        MFU%: 66.55175359080705
+        tflops_per_sec_per_device: 98.49659531439444
+        tokens_per_sec_per_device: 21228.848274316293
+        moe_layer_fwd: 7.536924693750189
+        moe_layer_bwd: 12.442113533333638
+      full_layer:
+        iteration-time: 15.488281
+        MFU%: 66.777982
+        tflops_per_sec_per_device: 98.831376
+        tokens_per_sec_per_device: 2114.981
+        moe_layer_fwd: 7.065555124999946
+        moe_layer_bwd: 10.66037768125052
+  target_config:
+    ep_size: 16
+    tp_size: 1
+    cp_size: 1
+    num_experts: 256
+    moe_router_topk: 8
+    full_world_size: 16
+    moe_overlap: false
+    seq_length: 4096
+    num_layers: 40
+    layer_kind: moe
+    embedding: true
+    post_loss: true
+    full_num_layers: 40
+    num_first_dense: 0
+    pp: 1
+    vpp: 1
+    num_microbatches: 8
+    pp_bubble_target: 0.0
+    grad_accum_steps: 8
+reference:
+  GCU_1x8_Megatron_dev_Qwen35-35B_pretrain_E8_4KMB1GB64_BF16L4E128TdFGDo_1_8_4_16_4096_1_64:
+    clipped:
+      iteration-time: 1.7721124002499897
+      MFU%: 26.73464340591124
+      tflops_per_sec_per_device: 83.41208742644307
+      tokens_per_sec_per_device: 18490.926419440133
+      moe_layer_fwd: 18.24905651562508
+      moe_layer_bwd: 19.92614554687466

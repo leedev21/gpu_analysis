@@ -35,44 +35,80 @@ class Op(OpBase):
         # mla: nheads_kv=1; headdim_v!=headdim; has_qv if rope;
         # gla: headdim_v!=headdim; has_qv if rope;
 
-    def get_mkn(self, shape, decoding, sdpa=False):
+    def get_mkn(self, shape, decoding, sdpa=False, layout='BSHD'):
         res = {'in': [], 'out': []}
         if isinstance(shape, list):
             if isinstance(shape[0], list):
                 if len(shape) == 1:
-                    res['b'] = shape[0][0]
+                    res['b'] = 1
                     res['d_v'] = shape[0][-1]
                     if len(shape[0]) == 5:
+                        res['b'] = shape[0][0]
                         res['s_q'] = shape[0][1]
                         res['s_kv'] = res['s_q']
                         res['d_qk'] = res['d_v']
                         res['nh_q'] = shape[0][-2]
                         res['nh_kv'] = shape[0][-2]
-                    else:
+                    elif len(shape[0]) == 4:
+                        res['b'] = shape[0][0]
                         res['s_q'] = shape[0][-2]
                         res['s_kv'] = res['s_q']
                         res['d_qk'] = res['d_v']
+                        res['nh_q'] = 1
+                        res['nh_kv'] = 1
+                    else:
+                        res['s_q'] = shape[0][-3]
+                        res['s_kv'] = res['s_q']
+                        res['d_qk'] = res['d_v']
+                        res['nh_q'] = shape[0][-2]
+                        res['nh_kv'] = res['nh_q']
                 else:
+                    # Multiple tensors (Q, K, V) — standard flash attention input
+                    # Shape format: [Q, K, V] where each is [S, B, NH, D] or [B, S, NH, D]
                     res['b'] = 1
                     res['s_q'] = 1
                     res['s_kv'] = 1
+                    res['nh_q'] = 1
+                    res['nh_kv'] = 1
                     res['d_v'] = shape[0][-1]
                     res['d_qk'] = shape[1][-1]
                     if sdpa:
                         for i in range(2, 4):
-                            if shape[0][-i] == shape[1][-i] and res['b'] == 1:
+                            if i == 2:
+                                res['s_q'] = shape[0][-i]
+                                res['s_kv'] = shape[1][-i]
+                            elif shape[0][-i] == shape[1][-i] and res['b'] == 1:
                                 res['b'] *= shape[0][-i]
                             else:
-                                res['s_q'] *= shape[0][-i]
-                                res['s_kv'] *= shape[1][-i]
+                                res['nh_q'] *= shape[0][-i]
+                                res['nh_kv'] *= shape[1][-i]
                     else:
+                        # Q/K/V 三张量 4D 输入。torch 标准 (flash_attn_func /
+                        # scaled_dot_product_attention / trace 记录) 为 BSHD
+                        # [B, S, NH, D]; SBHD ([S, B, NH, D], fla 系) 经
+                        # layout='SBHD' 显式声明。
+                        # (mt-589b4a078d2f 修复: 原 SBHD 假设把 BSHD 的 B 解析
+                        #  成 S、S 解析成 1 → GEMM 折减维坍缩, flops 缩水
+                        #  S² 倍 — AttnFwd 19 点 2.4~30.6x 失配根因)
                         res['nh_q'] = shape[0][-2]
                         res['nh_kv'] = shape[1][-2]
                         res['s_q'] = shape[0][-3]
                         res['s_kv'] = shape[1][-3]
-                    if len(shape[0]) == 4:
-                        res['b'] *= shape[0][0]
+                        res['d_v'] = shape[2][-1]
+                        if len(shape[0]) == 4:
+                            if layout == 'SBHD':
+                                res['b'] = shape[0][1]
+                                res['s_q'] = shape[0][0]
+                                res['s_kv'] = shape[1][0]
+                            else:  # BSHD (default)
+                                res['b'] = shape[0][0]
+                                res['s_q'] = shape[0][1]
+                                res['s_kv'] = shape[1][1]
+                        elif len(shape[0]) == 3:
+                            # THD or BHD layout — no batch dim, or batch already merged
+                            res['b'] = 1
                 res['in'] = shape
+        
                 res['out'] = [res['b'] * res['nh_q'], res['s_q'], res['d_v']]
             else:
                 res['b'] = shape[0]
@@ -98,18 +134,51 @@ class Op(OpBase):
                 res['in'] =  [[res['b'], res['s_q'], res['d_qk']],
                               [res['b'], res['s_kv'], res['d_qk']],
                               [res['b'], res['s_kv'], res['d_v']]]
+        
                 res['out'] = [res['b'] * res['nh_q'], res['s_q'], res['d_v']]
         return res
 
-    def __call__(self, shape, decoding=False, causal=False, **kwargs):
+    def __call__(self, shape, decoding=False, causal=False, grad=False, bwd=False, **kwargs):
+
         data = self.get_mkn(shape, decoding, **kwargs)
-        scale = 2 if self.bwd else 1
-        scale *= 0.5 if causal else 1
-        flops_2d_in_fwd = self.gemm_flops(data['s_q'], data['d_qk'], data['s_kv'], data['b'] * data['nh_q'] * scale)
-        flops_2d_in_fwd *= 2 if self.bwd else 1
-        flops_1d_fwd = self.get_flops(data['b'] * data['nh_q'], data['s_q'], data['s_kv'], self.r['flops']['1D'])
-        flops_sfu_fwd = self.get_flops(data['b'] * data['nh_q'], data['s_q'], data['s_kv'], self.r['flops']['SFU'])
-        flops_2d_fwd = self.gemm_flops(data['s_q'], data['s_kv'], data['d_v'], data['b'] * data['nh_q'] * scale)
+        if bwd:
+            self.bwd = bwd
+        # GEMM structure (per q-head; FA2 flash_bwd_kernel.h / FA3
+        # mainloop_bwd_sm90_tma_gmma_ws.hpp / cuDNN sdpa_backward all match):
+        #   fwd:      QK^T (1) + AV (1)
+        #   bwd:      QK^T recompute (1) + dP = dO·V^T (1) + dV = P^T·dO (1)
+        #             + dQ = dS·K (1) + dK = dS^T·Q (1)  → QK-family 3, AV-family 2
+        #   bwd+grad: recompute fwd once more → +1 QK, +1 AV
+        # (TE cuDNN max512 backend saves P and skips QK^T recompute → 4 GEMMs,
+        #  but that path is seqlen<=512 only; arbitrary-seqlen sdpa_backward
+        #  takes Q/K/V/O/dO/stats and recomputes internally → 5 GEMMs.)
+        qk_gemm_count = 3 if self.bwd else 1
+        av_gemm_count = 2 if self.bwd else 1
+        if self.bwd and grad:
+            qk_gemm_count += 1
+            av_gemm_count += 1
+        # causal halves every S_q×S_kv-sized work unit (2D GEMMs, softmax 1D/SFU,
+        # attn-matrix io in get_io — only the lower triangle is computed)
+        causal_scale = 0.5 if causal else 1
+
+        # QK-family matmuls (reduction dim d_qk): QK^T / dQ / dK
+        flops_2d_in_fwd = self.gemm_flops(data['s_q'], data['d_qk'], data['s_kv'],
+                                          data['b'] * data['nh_q'] * qk_gemm_count * causal_scale)
+
+        # 1D ops (softmax scaling, masking) — coefficient 7 from config
+        flops_1d_fwd = self.get_flops(data['b'] * data['nh_q'], data['s_q'], data['s_kv'],
+                                      self.r['flops']['1D'] * causal_scale)
+        # SFU ops (exp, reciprocal for softmax) — coefficient 1 from config
+        flops_sfu_fwd = self.get_flops(data['b'] * data['nh_q'], data['s_q'], data['s_kv'],
+                                       self.r['flops']['SFU'] * causal_scale)
+
+        # AV-family matmuls (reduction dim s_kv): AV / dP = dO·V^T / dV = P^T·dO
+        flops_2d_fwd = self.gemm_flops(data['s_q'], data['s_kv'], data['d_v'],
+                                       data['b'] * data['nh_q'] * av_gemm_count * causal_scale)
+
+        # Total 2D flops: fwd = QK + AV; bwd = 3×QK-family + 2×AV-family
+        flops_2d_total = flops_2d_in_fwd + flops_2d_fwd
+
         res = {
             'op_type': 'FA',
             'B': self._int(data['b'] * data['nh_q']),
@@ -118,9 +187,9 @@ class Op(OpBase):
             'N': self._int(data['d_v']),
             'shape': self._int(shape),
             'flops': {'2D': [flops_2d_in_fwd, flops_2d_fwd], '1D': [flops_1d_fwd], 'SFU': [flops_sfu_fwd]},
-            'flops_fwd_bwd': 6 * flops_2d_fwd,
-            '2D_flops': flops_2d_in_fwd + flops_2d_fwd,
-            'io': self.get_io(data['s_q'], data['s_kv'], data['nh_q'], data['nh_kv'], data['d_qk'], data['d_v'], data['b']),
+            'flops_fwd_bwd': 3 * flops_2d_total,
+            '2D_flops': flops_2d_total,
+            'io': self.get_io(data['s_q'], data['s_kv'], data['nh_q'], data['nh_kv'], data['d_qk'], data['d_v'], data['b'], causal, grad),
             'params': self.get_weight(data['s_q'], data['s_kv'], data['d_v']),
             'activation': self.get_activation(data['s_q'], data['s_kv'], data['nh_q'] *  data['d_v'], data['b']),
         }
@@ -136,12 +205,20 @@ class Op(OpBase):
         return 2 * m * k * n * b
 
     @staticmethod
-    def get_io(seqlen_q, seqlen_kv, nheads_q, nheads_kv, headdim_qk, headdim_v, b=1):
+    def get_io(seqlen_q, seqlen_kv, nheads_q, nheads_kv, headdim_qk, headdim_v, b=1, causal=False, grad=False):
         io = 0
-        io += b * seqlen_q * nheads_q * headdim_qk * 2 # input_q.numel()
-        io += b * seqlen_kv * nheads_kv * (headdim_qk + headdim_v) * 2 # input_kv.numel()
-        io += b * seqlen_q * nheads_q * headdim_v * 2 # input_qv.numel() if has_qv
-        io += b * seqlen_q * nheads_q * headdim_v * 2 # output.numel()
+        # Each ×2 accounts for read+write of the tensor (1 read + 1 write = 2× elements transferred)
+        io += b * seqlen_q * nheads_q * headdim_qk * 2 # Q: read + write (or read fwd + read bwd)
+        io += b * seqlen_kv * nheads_kv * (headdim_qk + headdim_v) * 2 # K+V: read + write
+        io += b * seqlen_q * nheads_q * headdim_v * 2 # QV (if has_qv): read + write
+        io += b * seqlen_q * nheads_q * headdim_v * 2 # Output: write + read (bwd reads output grad)
+        # Attention matrix IO: causal halves the matrix size (lower triangle only)
+        attn_matrix_io = b * nheads_q * seqlen_q * seqlen_kv
+        if causal:
+            attn_matrix_io *= 0.5  # causal mask: only lower triangle is computed
+        io += attn_matrix_io * 2  # read + write attention scores
+        if grad:
+            io += attn_matrix_io * 2  # extra attention matrix IO for gradient computation
         return io
 
     @staticmethod

@@ -352,8 +352,12 @@ class ReportGenerator:
     def DataFrame(self, formatted_data: dict):
         self._merge_data(formatted_data)
 
-    def to_report(self, filename: str, index=None) -> str:
-        """生成日志文件"""
+    def to_report(self, filename: str, index=None, preamble_lines: Optional[List[str]] = None) -> str:
+        """生成日志文件
+
+        Args:
+            preamble_lines: Optional lines written before ``Test Case:`` (e.g. column-group hints).
+        """
         # 1. 验证基础文件名
         if not filename.strip():
             raise ValueError("Base filename cannot be empty or whitespace")
@@ -372,6 +376,9 @@ class ReportGenerator:
 
         # 5. 写入文件内容
         with open(filename, 'w') as f:
+            if preamble_lines:
+                for line in preamble_lines:
+                    f.write(line.rstrip('\n') + '\n')
             # 写入文件头
             f.write(f"Test Case: {self.name}\n")
             # 写入表格内容

@@ -25,3 +25,69 @@ customer::Adam:
   type: customer
   flops: 8
   io: 2
+op::Adam:
+  # FusedAdam (te::multi_tensor_adam / amp_C.multi_tensor_adam):
+  # Megatron DistributedOptimizer 4 状态全 fp32 (grad/param master/exp_avg/exp_avg_sq,
+  # L4E128 trace 实证 4 个 list 均 f32): 读 4 (g+p+m+v) + 写 3 (p+m+v) = 7 次 fp32
+  # 访存 = 28B/elem; 1D 性能路径 bpe 固定 f16 (2B) → io 系数 = 28/2 = 14
+  # flops (apex AdamFunctor AdamW 分支, adamw_mode=1 + bias_correction=1):
+  #   m/v 更新 5 + 双 bias_correction 除 2 + denom 加 1 + update 除/乘/加 3 + lr 乘/减 2 = 13
+  #   + sqrtf 1 (SFU)
+  # 字节换算修正 (2026-09-03, L4E128; 非实测拟合): io 7→14 = fp32 28B/elem 按
+  # 3315.2 (0.46x→0.91x); GCU ~3374 vs 3362.5 (1.00x)
+  type: std
+  size:
+    N:
+    - 4096
+    - 67108864
+    - 536870912
+  schema:
+    - params:<N>, grads:<N> -> params:<N>
+  flops:
+    1D: 13
+    SFU: 1
+  io: 14
+
+op::L2Norm:
+  # multi_tensor_l2norm (TE/apex fused): 读 fp32 grad 分片, 归约计算 L2 norm
+  # Megatron clip_grads.get_grad_norm_fp32 调用; 只读不写
+  # TE L2NormFunctor (common/multi_tensor/l2norm.cu, BLOCK 512 / ILP 4 /
+  # chunk 65536): 每 element 1 次 fp32 读 (4B) + 2 flops (next*next 累加);
+  # 输出仅 320-float 部分和 + cleanup 微 kernel (L4E128 profile 每 step
+  # 17 主 kernel ~38.5µs + cleanup 1.34µs, 320 block/launch)。
+  # 1D 性能路径 bpe 固定 f16 (2B) → fp32 读 4B/elem → io 系数 = 4/2 = 2
+  # (E-KRN-124 同族 dtype 折算: 原 io=1 少算一半字节, 218.39µs 0.34x 低估)。
+  # io_pattern reduction: read-only 归约无写流 + 每 thread 每 iter 仅 1 个
+  # outstanding 16B load (MLP 不足, ~32KB/SM in flight < 饱和所需 ~41KB)
+  # → 有效 BW 仅连续流效率 0.69x (H20 实测 2.26TB/s = 4TB/s 峰值 56%
+  # vs 0.8 连续流模型; 对照 mixed r+w 的 adam 2.93TB/s = 73%)。
+  # 校准 (2026-09-03, L4E128 qwen3.5-35b N=346226080): io 1→2 + reduction
+  # 0.69 后 H20 218.39→629.2µs vs 实测 633.1 (0.34x→0.99x, abs_ok;
+  # kb E-KRN-135)。
+  type: std
+  size:
+    N:
+    - 4096
+    - 67108864
+    - 536870912
+  schema:
+    - grads:<N> -> norm:<1>
+  flops:
+    1D: 2
+  io: 2
+  io_pattern: reduction
+
+op::Scale:
+  # multi_tensor_scale (TE/apex fused): in-place 缩放 grads (clip_grad_by_total_norm)
+  # 读 N + 写 N
+  type: std
+  size:
+    N:
+    - 4096
+    - 67108864
+    - 536870912
+  schema:
+    - x:<N>, out:<N> -> x:<N>
+  flops:
+    1D: 1
+  io: 2

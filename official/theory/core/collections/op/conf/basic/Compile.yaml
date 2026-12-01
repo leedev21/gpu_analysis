@@ -1,0 +1,110 @@
+# compile::* 融合区域专用 basic ops (2026-10-08 semfill-v2 G1 对齐)
+# 通用 base 族 (op::Silu/op::DTE/op::Exp 等) 无法承载 compile 融合 op 的
+# 多 pass fp32 io 语义 — 按源码逐 op 建模 (megatron fused_cross_entropy.py /
+# hyper_connection.py / gated_delta_net.py, 源码核证见各 function 注)。
+# 系数单位: io = f16 元素当量 (2B), fp32 张量 1 pass r/w = 4B = 2 单位。
+
+op::CEPredictedLogits:
+  type: std,1D
+  function: 'compile::calculate_predicted_logits (VocabParallelCrossEntropy.
+    calculate_predicted_logits, tensor_parallel/cross_entropy.py:32): logits
+    -= logits_max (in-place, f32 r+w) + gather target + exp in-place (f32 r+w)
+    + sum 归约 → 4 pass × 4B = 16B per logits-elem = io 8 (f16 单位);
+    SFU = exp 1/elem; 1D = sub/gather 链 ≈ 2。输入 logits (…,V) fp32 线上
+    [S,B,V], schema 锚 logits 单张量 (mapping inputs[0])'
+  size:
+    N: [4096]
+    V: [129280]
+  schema:
+  - logits:<NxV> -> exp_logits:<NxV>, sum_exp:<N>
+  distributions:
+    logits: input
+  flops:
+    1D: 2
+    SFU: 1
+  io: 8
+
+op::CEGradients:
+  type: std,1D
+  function: 'compile::calculate_gradients (VocabParallelCrossEntropy.
+    calculate_gradients): softmax f32 读 [N,V] + scatter target 更新 (r+w
+    [N,V]) + grad_output scale (r+w [N,V]) ≈ 4 pass × 4B = 16B/elem = io 8;
+    1D = scatter+scale 链 ≈ 2。schema 锚 softmax 单张量 (mapping inputs[0])'
+  size:
+    N: [4096]
+    V: [129280]
+  schema:
+  - softmax:<NxV>, grad_output:<N> -> grad_input:<NxV>
+  distributions:
+    softmax: input
+    grad_output: grad_output
+  flops:
+    1D: 2
+  io: 8
+
+op::LearnedContract:
+  type: std,1D
+  function: 'compile::learned_output_contract (hyper_connection.py:137):
+    hidden f32 upcast (r+w) + rsqrt(mean(square)) + F.linear(head_fn) 小 GEMM
+    (n≪H, 可忽略) + sigmoid 门控 + n-stream 加权和 (r+w) ≈ 4 pass × 4B =
+    16B/elem = io 8; 1D = square+mean+sigmoid+mul ≈ 8; SFU = rsqrt+sigmoid 1。
+    schema 锚 hidden_states [S,B,nH] 单张量 (mapping inputs[0])'
+  size:
+    S: [4096]
+    H: [16384]
+    n: [4]
+  schema:
+  - hidden_states:<SxBxnH>, head_fn:<nxnH> -> y:<SxBxH>
+  distributions:
+    hidden_states: input
+    head_fn: weight
+  flops:
+    1D: 8
+    SFU: 1
+  io: 8
+
+op::HPostBDA:
+  type: std,1D
+  function: 'compile::native_h_post_bda (hyper_connection.py:75): H_res^T @
+    residual (bmm n=4 小 GEMM) + h_post ⊙ x expand + add — torch.compile 3
+    kernel 链 (bmm/mul/add 未完全融合, 各自 r/w + 非连续 view)。source 推导
+    io ≈ 7× residual-elem, H20 semfill-v2 实测 (7 行, 2026-10-08) ≈ 20×
+    (未融合 + 小 n 低效), 取实测校准 io 20 (ChunkKktSolve H20 校准先例);
+    1D = expand/add 链 ≈ 2。schema 锚 original_residual [S,B,n,C] 单张量
+    (mapping inputs[2])'
+  size:
+    S: [4096]
+    n: [4]
+    C: [4096]
+  schema:
+  - h_post:<SxBxn>, h_res:<SxBxnxn>, residual:<SxBxnxC>, x:<SxBxC> -> out:<SxBxnxC>
+  distributions:
+    h_post: input
+    h_res: input
+    residual: input
+    x: input
+  flops:
+    1D: 2
+  io: 20
+
+op::GDNComputeGBeta:
+  type: std,1D
+  function: 'compile::_compute_g_and_beta (gated_delta_net.py, torch.compile):
+    g = exp(A_log)·dt_bias 累加 + 2×sigmoid(alpha)·dt·g 链 + clamp →
+    reads alpha/beta [B,S,H] + writes g f32 + beta bf16 ≈ 2r+2w = io 4 per
+    alpha-elem; 1D = exp/sigmoid/mul 链 ≈ 6; SFU = exp+sigmoid 2。schema 锚
+    alpha [B,S,H] 单张量 (case 第 3 张量, mapping inputs[0] 口径由
+    op_theory_backfill 重建)'
+  size:
+    B: [1]
+    S: [4096]
+    H: [64]
+  schema:
+  - alpha:<BxSxH>, beta:<BxSxH> -> g:<BxSxH>, beta_out:<BxSxH>
+  distributions:
+    alpha: input
+    beta: input
+  flops:
+    1D: 6
+    SFU: 2
+  io: 4

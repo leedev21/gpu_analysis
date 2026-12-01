@@ -1,0 +1,235 @@
+# DSV4.1 vllm 推理栈专用 basic ops (g1-q4-supply (b) 类, mt-ce02ee492e23, 2026-10-26)
+# 源码核证: dsv41_69stack/vllm (Vllm_0211_dsv4 GPU trace 同族):
+#   - deep_gemm fp8_fp4_{,paged_}mqa_logits — vllm/utils/deep_gemm.py + sparse_attn_indexer
+#   - fused_inv_rope_fp8_quant / qnorm_rope_kv_insert / rope_quant_insert /
+#     save_compress_norm — tests/kernels/test_fused_* 签名 + compressor.py
+#   - mhc_post / mhc_pre_delayed / hc_head_reduce — model_executor/kernels/mhc/
+#   - engram lookup / post_wkv — models/deepseek_v41/common/engram.py
+#   - gumbel sample — v1/worker/gpu/sample/gumbel.py
+# 系数口径: flops/io per input[0] 元素 (1D 类); score-GEMM 族沿用 op::DSAFwd
+# anchor 惯例 (S_kv=1024 flat 系数, sweep 失真由 op_theory_backfill bmm 等价
+# 精确化); cache 张量全尺寸入参的 op 的 1D 多输入 raw io 会高估 (结构性,
+# 精确口径需 handler, 校准线 g1-calib-ops 跟进)。
+
+op::MQALogits:
+  type: std,1D,2D
+  function: 'deep_gemm::fp8_fp4_{,paged_}mqa_logits (DSV4.1 indexer 打分
+    GEMM): q [T,H,Dk] fp8 × k cache [S_kv,Dk] fp4 (UE8M0 scale) → logits
+    [T,H,S_kv] — MQA GEMM 族, flops = 2·T·H·S_kv·Dk。系数口径 (DSAFwd 同族
+    anchor S_kv=1024): 2D = 2·S_kv = 2048 per q-elem; SFU = quant/dequant
+    scale 链 ≈ 1; io = q 读 + logits 写 + k 跨头复用读 ≈ 3 (DSAFwd io=3 同
+    口径, k 全量 sweep 读吸收进校准)。paged 变体 decode S_kv 280K-740K —
+    flat 系数严重失真, 精确口径 = bmm 等价 [H,T,Dk]×[H,Dk,S_kv]
+    (op_theory_backfill DSA_EQUIV 路由同先例)。'
+  size:
+    N: [4096]
+    H: [32]
+    Dk: [128]
+    S_kv: [1024]
+  schema:
+  - q:<TxHxDk>, k_cache:<S_kvxDk>, q_scale:<...>, k_scale:<...> -> logits:<TxHxS_kv>
+  distributions:
+    q: input
+    k_cache: input
+  flops:
+    2D: 2048
+    SFU: 1
+  io: 3
+
+op::InvRopeQuant:
+  type: std,1D
+  function: 'vllm::fused_inv_rope_fp8_quant_kernel (wo_a 路径): k [T,H,D]
+    逆 RoPE (NeoX, 每 head 末 rope_dim=64) + [T,G,D] 重排 + FP8 量化 + cache
+    插入 — per k-elem: rope 旋转 ≈ 4×(64/D) + quant scale ≈ 2 → 1D 3, SFU 1;
+    io = 读 k + 写 fp8 cache (0.5B/elem) ≈ 2 (cache 全尺寸张量入参 → 1D raw
+    io 高估, 见文件头注)。'
+  size:
+    N: [4096]
+    H: [8, 16]
+    D: [512]
+  schema:
+  - k:<TxHxD>, cos_sin:<...>, cache:<...> -> <()>
+  distributions:
+    k: input
+  flops:
+    1D: 3
+    SFU: 1
+  io: 3
+
+op::IndexerKNormRopeQuantStore:
+  type: std,1D
+  function: 'triton::_indexer_k_norm_rope_quant_store_kernel (DSV4.1 indexer
+    k 侧): k [T,Dk=128] RMSNorm + GPT-J RoPE (末 64) + UE8M0 FP8 量化 + paged
+    cache 插入 — per k-elem: norm rsqrt/scale ≈ 3 (SFU 1) + rope ≈ 0.5 + quant
+    ≈ 2 → 1D 6; io = 读 k + 写 fp8 cache ≈ 2 (cache 入参 raw io 高估同上)。'
+  size:
+    N: [4096]
+    Dk: [128]
+  schema:
+  - k:<TxDk>, cos_sin:<...>, k_cache:<...>, scale_cache:<...> -> <()>
+  distributions:
+    k: input
+  flops:
+    1D: 6
+    SFU: 1
+  io: 3
+
+op::RopeQuantInsert:
+  type: std,1D
+  function: 'triton::_rope_quant_insert_kernel (DSV4.1 indexer k 侧无 norm
+    变体): k [T,D=512] GPT-J RoPE (末 64) + FP8 量化 + paged cache 插入 —
+    per k-elem: rope ≈ 4×(64/512) + quant ≈ 2 → 1D 3, SFU 1; io 同族 ≈ 2
+    (cache 入参 raw io 高估)。'
+  size:
+    N: [4096]
+    D: [512]
+  schema:
+  - k:<TxD>, cos_sin:<...>, k_cache:<...>, scale_cache:<...> -> <()>
+  distributions:
+    k: input
+  flops:
+    1D: 3
+    SFU: 1
+  io: 3
+
+op::KNormCompressSave:
+  type: std,1D
+  function: 'triton::_fused_save_compress_norm_kernel (DSV4.1 compressor
+    save): k norm (rsqrt 归一) + 压缩存储 (fp8 cache save) — per k-elem:
+    norm ≈ 3 (SFU 1) + compress/quant ≈ 2 → 1D 5; io = 读 k + 写压缩 cache
+    ≈ 2 (cache 入参 raw io 高估)。'
+  size:
+    N: [4096]
+    D: [512, 1024]
+  schema:
+  - k:<...>, cache:<...> -> <()>
+  distributions:
+    k: input
+  flops:
+    1D: 5
+    SFU: 1
+  io: 3
+
+op::MHCPost:
+  type: std,1D
+  function: 'tilelang::mhc_post_tilelang (mHC post, kernels/mhc/torch.py
+    mhc_post_torch 同义): mixed_residual = einsum("...ij,...ih->...jh",
+    comb_res_mix [n,n], residual [T,n,H]) + post_layer_mix [T,n,1] ⊙ x
+    [T,H] → out [T,n,H]。锚 x-elem (input[0] [T,H]): einsum 2·n² + scale n
+    ≈ 36 flops/x-elem (n=4); io = 读 x + 读 residual (n×) + 写 out (n×)
+    ≈ 9/x-elem (1D 多输入 raw 求和自洽)。'
+  size:
+    N: [4096]
+    H: [5120]
+    n: [4]
+  schema:
+  - x:<TxH>, residual:<TxnxH>, post_layer_mix:<Txnx1>, comb_res_mix:<nxn> -> out:<TxnxH>
+  distributions:
+    x: input
+    residual: input
+  flops:
+    1D: 36
+  io: 9
+
+op::MHCPreDelayed:
+  type: std,1D
+  function: 'tilelang::mhc_pre_delayed_tilelang (mHC pre, mhc_pre_delayed_
+    torch 同义): mixes = (x @ fn^T) · rsqrt(mean(x²)) (x = residual flatten
+    [T, n·H]) + sigmoid 门控 → pre/post mix。锚 residual-elem (input[0]
+    [T,n,H]): GEMM 2·fn_rows/n = 2·24/4 = 12 + rsqrt/sigmoid 链 ≈ 2 → 1D 14,
+    SFU 1; io = 读 residual + 写 mix (n·H 小) + fn 权重读 (24×20480, 权重态
+    cache 吸收, 1D raw io 计入 → 高估 ~11×, 见文件头注)。'
+  size:
+    N: [4096]
+    H: [5120]
+    n: [4]
+  schema:
+  - residual:<TxnxH>, fn:<24x(n·H)>, hc_scale:<3>, hc_base:<24> -> pre:<Txn>, post:<Txn>
+  distributions:
+    residual: input
+    fn: weight
+  flops:
+    1D: 14
+    SFU: 1
+  io: 2
+
+op::MHCHeadReduce:
+  type: std,1D
+  function: 'triton::_hc_head_reduce_store_kernel (mHC head 归约): out[T,H]
+    = Σ_mix pre[T,mix] · x[T,mix,H] — per x-elem 1 FMA×n ≈ 8 flops (n=4);
+    锚 input[0] pre [T,n] (trace 位序) → flops 系数近似 0, 主体为 io:
+    读 x (n·H) + 读 pre + 写 out ≈ 5/x-elem (1D raw 求和自洽)。'
+  size:
+    N: [4096]
+    H: [5120]
+    n: [4]
+  schema:
+  - pre:<Txn>, x:<TxnxH> -> out:<TxH>
+  distributions:
+    pre: input
+    x: input
+  flops:
+    1D: 8
+  io: 5
+
+op::EngramLookup:
+  type: std,1D
+  function: 'triton::_engram_lookup_kernel (engram n-gram 哈希查表, deepseek_
+    v41/common/engram.py): 滚动 n-gram 哈希 → bucket 探测 + 门控读入 hyper-
+    connection 流。锚 input[0] hash_cache [slots, n_hash_cols] (slot-keyed
+    权重态缓存): probe ≈ 乘mod 链 4 flops + 比较 → 1D 4, SFU 1; 真实工作
+    量 per-token probe (K×col 次读) ≪ 表尺寸 — 1D raw io 按全表计 → io/flops
+    高估 ~10^5 量级 (结构性, 精确口径需 handler, 校准线跟进)。'
+  size:
+    N: [4096]
+    slots: [48000217]
+    n_hash_cols: [256]
+  schema:
+  - hash_cache:<slotsxn_hash_cols>, keys:<slotsx8>, out_buf:<...> -> matches:<...>
+  distributions:
+    hash_cache: weight
+    keys: index
+  flops:
+    1D: 4
+    SFU: 1
+  io: 2
+
+op::EngramPostWKV:
+  type: std,1D
+  function: 'triton::_fused_engram_post_wkv_kernel (engram 检索结果加权并入
+    mHC 流): 检索 KV [T, n_retv·H] 门控加权累加进 streams [T,n,H] — 锚
+    stream-elem: 读 wkv (n_retv·H/n·H = 1.25) + 读权重表 2 + 写 streams 1
+    ≈ io 5; flops = mul-add 链 ≈ 4 + sigmoid 门 (SFU 1)。'
+  size:
+    N: [4096]
+    H: [5120]
+    n: [4]
+  schema:
+  - streams:<TxnxH>, wkv:<Tx(n_retv·H)>, weights:<nxH> -> streams:<TxnxH>
+  distributions:
+    streams: input
+    wkv: input
+  flops:
+    1D: 4
+    SFU: 1
+  io: 5
+
+op::GumbelSample:
+  type: std,1D
+  function: 'triton::_gumbel_sample_kernel (vllm gumbel-max 采样, v1/worker/
+    gpu/sample/gumbel.py): logits 加 Gumbel 噪声后 block argmax — per
+    vocab-elem: murmur3 均匀随机 ≈ 10 + 双 log ≈ 4 + compare ≈ 2 → 1D 15,
+    SFU 2 (log/rand); io = 读 logits + 写 argmax (O(1)/token) ≈ 1-2。
+    锚 input[0] local_argmax 行 (trace 位序, [1,127]) — flops 系数近似 0,
+    logits [1,V] 读由 1D 多输入 raw io 承载。'
+  size:
+    N: [1024]
+    V: [129280]
+  schema:
+  - local_argmax:<Txnblocks>, local_max:<Txnblocks>, logits:<TxV> -> token_ids:<T>
+  distributions:
+    logits: input
+  flops:
+    1D: 15
+    SFU: 2
+  io: 2

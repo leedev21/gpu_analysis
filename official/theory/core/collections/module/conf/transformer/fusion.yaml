@@ -1,0 +1,63 @@
+vllm.rotary_embedding_with_kv_cache:
+  shape:
+  - B
+  - H
+  - M
+  - K
+  - N
+  - KV
+  fusion: true
+  base:
+    fwd:
+    - layer::ROPE;[H/T, M, QKR]
+    - layer::ROPE;[1, M, QKR]
+    - vllm::concat_and_cache_mla;[M, KVR, QKR]
+    - aten::cat;[B*M, H+QKR]
+    - aten::fill_;[B*M, H+QKR]
+dpsk.top2_sum_gate:
+  shape:
+  - M
+  - K
+  - E
+  fusion: true
+  base:
+    fwd:
+    - aten::sigmoid;[M, E]
+    - aten::add;[M, E]
+    - aten::topk;[M, NEG, E/NEG]
+    - aten::sum;[M, NEG, NEG/NLG]
+    - aten::topk;[M, NEG]
+    - aten::zeros_like;[M, MRT]
+    - aten::scatter_;[M, MRT]
+    - aten::bitwise_not;[M, E]
+    - aten::masked_fill;[M, E]
+    - aten::topk;[M, E]
+vllm.fused_add_rms_norm_fp8:
+  shape:
+  - M
+  - K
+  fusion: true
+  base:
+    fwd:
+    - aten::add
+    - vllm::rms_norm
+    - vllm::cast_to_fp8;[M, K, K/PGQ]
+vllm.fused_rms_norm_fp8:
+  shape:
+  - M
+  - K
+  fusion: true
+  base:
+    fwd:
+    - vllm::rms_norm
+    - vllm::cast_to_fp8;[M, K, K/PGQ]
+vllm.batched_swiglu_fp8:
+  shape:
+  - M
+  - K
+  fusion: true
+  base:
+    fwd:
+    - aten::silu
+    - aten::mul
+    - vllm::cast_to_fp8;[M, K, K/PGQ]

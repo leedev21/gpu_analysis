@@ -1,0 +1,558 @@
+# ============================================================================
+# CodeEnv2.5/2.6 — Qwen3.5-35B Module Definitions
+# Module names aligned with model_benchmark by_axis metric keys.
+# fwd and bwd are explicitly defined per module.
+# 2-level sub-modules for fusion/compile grouping and multi-model reuse.
+# ============================================================================
+
+# ============================================================================
+# 2-level sub-modules (reusable across models)
+# ============================================================================
+
+# SiluMul: SwiGLU activation (split → silu → add → mul)
+# Used by SharedExperts fc1→fc2 middle activation
+SiluMul:
+  shape: [M, MF]
+  base:
+    fwd:
+    - aten::split;[M, 2*MF]
+    - aten::silu;[M, MF]
+    - aten::add;[M, MF]
+    - aten::mul;[M, MF]
+    bwd:
+    - aten::mul;[M, MF]
+    - aten::silu_backward;[M, MF]
+    - aten::cat;[M, 2*MF]
+
+# SiluMulWeight: SwiGLU + score weighting (for routed experts)
+# split → silu → add → mul → mul(score)
+SiluMulWeight:
+  shape: [M, MF]
+  base:
+    fwd:
+    - aten::split;[M, 2*MF]
+    - aten::silu;[M, MF]
+    - aten::add;[M, MF]
+    - aten::mul;[M, MF]
+    - aten::mul;[M, MF]
+    bwd:
+    - aten::mul;[M, MF]
+    - aten::mul;[M, MF]
+    - aten::sum;[M, MF]
+    - aten::mul;[M, MF]
+    - aten::silu_backward;[M, MF]
+    - aten::cat;[M, 2*MF]
+
+# ============================================================================
+# moe_attention: attention (GDN or FA) + shared_experts + router
+# GDN layers: 30/40, FA layers: 10/40
+# ============================================================================
+
+moe_attention:
+  shape: [B, H, M, K, N, KV, NKV]
+  feature:
+    - gdn
+    - gdn_fused
+    - fa
+  base:
+    fwd:
+      - layer::ColumnParallelLinear;[B*M, N, KC*NQ]
+      - layer::ROPE;[H/T, M, K]
+      - layer::ROPE;[1, M, K]
+      - layer::SDPA;[B*H/T, M, K, KV, -1, -1, -1]
+      - layer::RowParallelLinear;[B*M, N, N]
+    bwd:
+      - layer::RowParallelLinear;[B*M, N, N]
+      - layer::SDPA;[B*H/T, M, K, KV, -1, -1, -1]
+      - layer::ROPE;[1, M, K]
+      - layer::ROPE;[H/T, M, K]
+      - layer::ColumnParallelLinear;[B*M, N, KC*NQ]
+
+  # FA variant
+  fa:
+    fwd:
+      # Attention
+      # PD-4 数值对齐 (2026-11-16): FA qkv N = q+gate+k+v = (2H+2NKV)*KC
+      # (=9216, kineto _LayerNormLinear FA weight [9216,2048] 实证);
+      # 原 KC*NQ=5120 漏 gate 面少计 1.8×。
+      - te::layernorm_linear_fwd;[B*M, N, (2*H+2*NKV)*KC]
+      - te::rmsnorm_fwd;[M, NKV, KC]
+      - aten::contiguous;[B, M, KC]
+      # rope 全头维 io (kernel 读/写完整 [H, M, KC], 原 KC*RP 只计旋转切片)
+      - te::fused_rope_forward;[NKV, M, KC]
+      - te::rmsnorm_fwd;[M, H, KC]
+      - aten::contiguous;[B, M, KC]
+      - te::fused_rope_forward;[H, M, KC]
+      - aten::contiguous;[B, M, KC]
+      - te::fused_attn_fwd;[B, M, KC, KV, H, NKV, -1]
+      # o_proj in = H*KC (=4096), kineto _Linear weight [2048,4096] 实证
+      - te::generic_gemm;[B*M, H*KC, N]
+      - aten::add;[B*M, N]
+      # SharedExperts
+      - te::generic_gemm;[M, N, 2*MF]
+      - layer::SiluMul;[M, MF]
+      - aten::mm;[M, MF, N]
+      - aten::sigmoid;[M, 1]
+      - aten::mul;[M, N]
+      # Router
+      - te::generic_gemm;[M, N, NRE]
+      - aten::topk;[M, NRE]
+      - aten::_softmax;[M, MRT]
+      - aten::scatter;[M, NRE]
+      - compile::_apply_expert_bias;[M, NRE]
+    bwd:
+      # Router bwd (reverse of router fwd)
+      - aten::_softmax_backward_data;[M, MRT]
+      - aten::_softmax_backward_data;[M, NRE]
+      - te::generic_gemm;[M, N, NRE]
+      - te::generic_gemm;[M, N, NRE]
+      # SharedExperts bwd (reverse of shared fwd)
+      - aten::mul;[M, N]
+      - aten::sigmoid_backward;[M, 1]
+      - aten::mm;[M, MF, N]
+      - aten::mm;[M, MF, N]
+      - layer::SiluMul;[M, MF]
+      - te::generic_gemm;[M, N, 2*MF]
+      - te::generic_gemm;[M, N, 2*MF]
+      # Attention bwd (reverse of attention fwd)
+      - aten::add;[B*M, N]
+      - te::generic_gemm;[B*M, H*KC, N]
+      - te::generic_gemm;[B*M, H*KC, N]
+      - te::fused_attn_bwd;[B, M, KC, KV, H, NKV, -1]
+      - aten::contiguous;[B, M, KC]
+      - te::fused_rope_backward;[H, M, KC]
+      - te::rmsnorm_bwd;[M, H, KC]
+      - aten::contiguous;[B, M, KC]
+      - te::fused_rope_backward;[NKV, M, KC]
+      - te::rmsnorm_bwd;[M, NKV, KC]
+      - aten::contiguous;[B, M, KC]
+      - te::generic_gemm;[B*M, N, (2*H+2*NKV)*KC]
+      - te::generic_gemm;[B*M, N, (2*H+2*NKV)*KC]
+
+  # GDN fused variant (PD-4 图②, mt-ea7eeb8051a2, 2026-11-14)
+  # megatron master (main@66197eddf, core v0.21.0) GDN fusion 双开口径:
+  # gdn_pre_gated_delta_rule_fusion + gdn_gated_output_norm_fusion
+  # (fusions/fused_pre_gated_delta_rule.py + fused_gated_norm.py; 供给档
+  # docs/q36_pd4_g2_master_gdn_fusion_diff_20261114.md, 行级出处见该档 §5/§8)。
+  # vs gdn 变体差异: 消失面 = split_with_sizes / causal_conv1d fwd+bwd /
+  # _prepare_qkv / _compute_g_and_beta host 链 / _apply_gated_norm +
+  # te::nvte_rmsnorm_fwd 对 / bwd cat (包 conv bwd d_x 直写 dqkvzba 格位);
+  # 新增面 = pre-GDR fused kernel 族 + gated_norm_{fwd,bwd}; GDR 核 chunk 族
+  # 恒等。kernel 名取 THD 变体 (gdn.py:239-269 packed 分支 cu_seqlens 恒非
+  # None, batch=1); 固定布局时换 triton::_conv_silu_project_kernel (同 op
+  # 模型, 采集腿定名)。SAVE_SILU 落盘 → conv fwd bwd 侧重算行消失。
+  gdn_fused:
+    fwd:
+      # GDN attention (fused)
+      - te::layernorm_linear_fwd;[B*M, N, 6*N+64]
+      # QK 流: conv+silu+l2norm+repeat (REPEAT=LNVH/LNKH, APPLY_L2, SAVE_SILU)
+      - triton::_conv_silu_project_thd_kernel;[B, M, 2, LNVH, LKHD]
+      # V 流: conv+silu (REPEAT=1, 无 save/l2)
+      - triton::_conv_silu_project_thd_kernel;[B, M, LNVH, LVHD]
+      # g/beta 流: softplus/exp/sigmoid 融入单 kernel (g fp32 / beta)
+      - triton::_compute_g_and_beta_kernel;[B, M, LNVH]
+      - triton::chunk_local_cumsum_scalar_kernel;[B*M, LNVH]
+      - triton::chunk_gated_delta_rule_fwd_kkt_solve_kernel;[B*M, LNVH, LVHD]
+      - triton::recompute_w_u_fwd_kernel;[B*M, LNVH, LVHD]
+      - triton::chunk_gated_delta_rule_fwd_kernel_h_blockdim64;[B*M, LNVH, LVHD]
+      - triton::chunk_fwd_kernel_o;[B*M, LNVH, LVHD]
+      # gated output norm 融合 (吸收 compile::_apply_gated_norm +
+      # te::nvte_rmsnorm_fwd 配对, dev gdn.py:870-879 unfused 语义)
+      - triton::gated_norm_fwd;[B*M, LNVH, LVHD]
+      - te::generic_gemm;[B*M, LNVH*LVHD, N]
+      - aten::add;[B*M, N]
+      # SharedExperts
+      - te::generic_gemm;[M, N, 2*MF]
+      - layer::SiluMul;[M, MF]
+      - aten::mm;[M, MF, N]
+      - aten::sigmoid;[M, 1]
+      - aten::mul;[M, N]
+      # Router
+      - te::generic_gemm;[M, N, NRE]
+      - aten::topk;[M, NRE]
+      - aten::_softmax;[M, MRT]
+      - aten::scatter;[M, NRE]
+      - compile::_apply_expert_bias;[M, NRE]
+    bwd:
+      # Router bwd (reverse of router fwd)
+      - aten::_softmax_backward_data;[M, MRT]
+      - aten::_softmax_backward_data;[M, NRE]
+      - te::generic_gemm;[M, N, NRE]
+      - te::generic_gemm;[M, N, NRE]
+      # SharedExperts bwd (reverse of shared fwd)
+      - aten::mul;[M, N]
+      - aten::sigmoid_backward;[M, 1]
+      - aten::mm;[M, MF, N]
+      - aten::mm;[M, MF, N]
+      - layer::SiluMul;[M, MF]
+      - te::generic_gemm;[M, N, 2*MF]
+      - te::generic_gemm;[M, N, 2*MF]
+      # GDN attention bwd (fused; reverse of attention fwd)
+      - aten::add;[B*M, N]
+      - te::generic_gemm;[B*M, LNVH*LVHD, N]
+      - te::generic_gemm;[B*M, LNVH*LVHD, N]
+      - triton::gated_norm_bwd;[B*M, LNVH, LVHD]
+      - triton::recompute_w_u_fwd_kernel;[B*M, LNVH, LVHD]
+      - triton::chunk_gated_delta_rule_fwd_kernel_h_blockdim64;[B*M, LNVH, LVHD]
+      - triton::chunk_bwd_kernel_dv_local;[B*M, LNVH, LVHD]
+      - triton::chunk_gated_delta_rule_bwd_kernel_dhu_blockdim64;[B*M, LNVH, LVHD]
+      - triton::prepare_wy_repr_bwd_kernel;[B*M, LNVH, LVHD]
+      - triton::chunk_bwd_kernel_dqkwg;[B*M, LNVH, LVHD]
+      - triton::chunk_local_cumsum_scalar_kernel;[B*M, LNVH]
+      # fused pre bwd 族 (fla core 恒等段之后):
+      # l2norm+repeat+silu bwd 合并核 (读 dq/dk + silu_qk_save → d_silu)
+      - triton::_qk_l2norm_repeat_backward_kernel;[B, M, 2, LNVH, LKHD]
+      # dv 重排回 conv 通道布局 (喂 conv bwd V 通道片)
+      - triton::_v_layout_to_conv_kernel;[B, M, LNVH, LVHD]
+      # causal-conv1d 包 bwd (CUDA ~=1.5, 消费 silu_qk_save; d_x 直写
+      # dqkvzba conv 格位 = 吸收图① bwd cat; trace 名候采集腿定名)
+      - causal_conv1d_pkg::causal_conv1d_bwd;[B, M, 2*LKHD*LNKH+LVHD*LNVH]
+      # dgate (Z 通道) 散回 qkvzba 梯度格位
+      - triton::_z_layout_to_qkvzba_kernel;[B, M, LNVH, LVHD]
+      # g/beta 反传 (softplus/sigmoid bwd → dalpha/dbeta 格位 + 参数梯度)
+      - triton::_g_beta_backward_kernel;[B, M, LNVH]
+      - te::generic_gemm;[B*M, N, 6*N+64]
+      - te::generic_gemm;[B*M, N, 6*N+64]
+      - te::rmsnorm_bwd;[B*M, N]
+
+  # GDN variant
+  gdn:
+    fwd:
+      # GDN attention
+      - te::layernorm_linear_fwd;[B*M, N, 6*N+64]
+      - aten::split_with_sizes;[B*M, 6*N+64]
+      - triton::causal_conv1d_fwd_kernel;[[B, M, 2*LKHD*LNKH+LVHD*LNVH], [2*LKHD*LNKH+LVHD*LNVH, linear_conv_kernel_dim]]
+      - compile::_prepare_qkv_for_gated_delta_rule;[B*M, LNVH, LVHD]
+      # PD-4 数值对齐 (2026-11-16): fla l2norm q/k fwd 2 calls/层 — kineto
+      # l2norm_fwd_kernel 实测面 (g1 ~3.9ms/2iter) 此前链缺。
+      - triton::l2norm_fwd_kernel;[B*M, LNKH, LKHD]
+      - triton::l2norm_fwd_kernel;[B*M, LNKH, LKHD]
+      - compile::_compute_g_and_beta;[LNVH, B*M]
+      - triton::chunk_local_cumsum_scalar_kernel;[B*M, LNVH]
+      - triton::chunk_gated_delta_rule_fwd_kkt_solve_kernel;[B*M, LNVH, LVHD]
+      - triton::recompute_w_u_fwd_kernel;[B*M, LNVH, LVHD]
+      - triton::chunk_gated_delta_rule_fwd_kernel_h_blockdim64;[B*M, LNVH, LVHD]
+      - triton::chunk_fwd_kernel_o;[B*M, LNVH, LVHD]
+      - compile::_apply_gated_norm;[B*M, LNVH, LVHD]
+      - te::nvte_rmsnorm_fwd;[B*M, LNVH, LVHD]
+      # PD-4 数值对齐 (2026-11-16): GDN o_proj in = LNVH·LVHD (=4096) —
+      # kineto _Linear weight [2048,4096] 实证; 原 [B*M,N,N] K=2048 少计 2×。
+      - te::generic_gemm;[B*M, LNVH*LVHD, N]
+      - aten::add;[B*M, N]
+      # SharedExperts
+      - te::generic_gemm;[M, N, 2*MF]
+      - layer::SiluMul;[M, MF]
+      - aten::mm;[M, MF, N]
+      - aten::sigmoid;[M, 1]
+      - aten::mul;[M, N]
+      # Router
+      - te::generic_gemm;[M, N, NRE]
+      - aten::topk;[M, NRE]
+      - aten::_softmax;[M, MRT]
+      - aten::scatter;[M, NRE]
+      - compile::_apply_expert_bias;[M, NRE]
+    bwd:
+      # Router bwd (reverse of router fwd)
+      - aten::_softmax_backward_data;[M, MRT]
+      - aten::_softmax_backward_data;[M, NRE]
+      - te::generic_gemm;[M, N, NRE]
+      - te::generic_gemm;[M, N, NRE]
+      # SharedExperts bwd (reverse of shared fwd)
+      - aten::mul;[M, N]
+      - aten::sigmoid_backward;[M, 1]
+      - aten::mm;[M, MF, N]
+      - aten::mm;[M, MF, N]
+      - layer::SiluMul;[M, MF]
+      - te::generic_gemm;[M, N, 2*MF]
+      - te::generic_gemm;[M, N, 2*MF]
+      # GDN attention bwd (reverse of attention fwd)
+      - aten::add;[B*M, N]
+      - te::generic_gemm;[B*M, LNVH*LVHD, N]
+      - te::generic_gemm;[B*M, LNVH*LVHD, N]
+      - te::nvte_rmsnorm_bwd;[B*M, LNVH, LVHD]
+      - triton::recompute_w_u_fwd_kernel;[B*M, LNVH, LVHD]
+      - triton::chunk_gated_delta_rule_fwd_kernel_h_blockdim64;[B*M, LNVH, LVHD]
+      - triton::chunk_bwd_kernel_dv_local;[B*M, LNVH, LVHD]
+      - triton::chunk_gated_delta_rule_bwd_kernel_dhu_blockdim64;[B*M, LNVH, LVHD]
+      - triton::prepare_wy_repr_bwd_kernel;[B*M, LNVH, LVHD]
+      - triton::chunk_bwd_kernel_dqkwg;[B*M, LNVH, LVHD]
+      - triton::chunk_local_cumsum_scalar_kernel;[B*M, LNVH]
+      - triton::causal_conv1d_fwd_kernel;[[B, M, 2*LKHD*LNKH+LVHD*LNVH], [2*LKHD*LNKH+LVHD*LNVH, linear_conv_kernel_dim]]
+      - triton::causal_conv1d_bwd_kernel;[[B, M, 2*LKHD*LNKH+LVHD*LNVH], [2*LKHD*LNKH+LVHD*LNVH, linear_conv_kernel_dim]]
+      - triton::l2norm_bwd_kernel;[B*M, LNKH, LKHD]
+      - triton::l2norm_bwd_kernel;[B*M, LNKH, LKHD]
+      - aten::cat;[B*M, 6*N+64]
+      - te::generic_gemm;[B*M, N, 6*N+64]
+      - te::generic_gemm;[B*M, N, 6*N+64]
+      - te::rmsnorm_bwd;[B*M, N]
+
+# ============================================================================
+# moe_experts: routed experts (SequentialMLP per expert)
+# ============================================================================
+
+moe_experts:
+  shape:
+  - M
+  - N
+  - MF
+  launched_layers: NRE/EP
+  base:
+    fwd:
+    - te::generic_gemm;[M, N, 2*MF]
+    - layer::SiluMulWeight;[M, MF]
+    - te::generic_gemm;[M, MF, N]
+    bwd:
+    - te::generic_gemm;[M, MF, N]
+    - te::generic_gemm;[M, MF, N]
+    - layer::SiluMulWeight;[M, MF]
+    - te::generic_gemm;[M, N, 2*MF]
+    - te::generic_gemm;[M, N, 2*MF]
+
+# ============================================================================
+# dispatch: token routing to experts
+# ============================================================================
+
+dispatch:
+  shape: [M, K, N]
+  base:
+    fwd:
+      - aten::sort;[M, N]
+      - aten::index_select;[M, N]
+      - c10d::alltoall_base_;[M*MRT, N]
+      - c10d::alltoall_base_;[M*MRT, N]
+    bwd:
+      - aten::cat;[M*MRT, N]
+      - c10d::alltoall_base_;[M*MRT, N]
+      - c10d::alltoall_base_;[M*MRT, N]
+      - aten::index_add;[M, N]
+
+# ============================================================================
+# combine: gather expert outputs back
+# ============================================================================
+
+combine:
+  shape: [M, K, N]
+  base:
+    fwd:
+      - c10d::alltoall_base_;[M*MRT, N]
+      - aten::scatter_add_;[M, N]
+      - aten::add;[M, N]
+    bwd:
+      - aten::gather;[M, N]
+      - c10d::alltoall_base_;[M*MRT, N]
+
+# ============================================================================
+# CodeEnvDecoder: transformer layer
+# ============================================================================
+
+# ── sglang 推理变体 (ms-e5d76e48 Phase1b, mt-b06dd4d298f1, 2026-11-13) ──
+# 引擎真源: runs/q36_mok_align/module_graph_h20.json (sglang 0.5.21 fp8, 4L trace 库存):
+#   GDN 层: gemma_rmsnorm → in_proj mm(6N) → qkvzba_split → [gdn_extend 簿记] →
+#     fused_gdn_gating → l2norm×2 → chunk 族(cumsum/kkt/rwu/fwd_h/fwd_o) →
+#     rms_norm_gated → o_proj mm; conv1d 融合于 wrapper 不单列 (H20 口径)
+#   FA 层: gemma_fused_add_rmsnorm → qkv mm((2H+2NKV)KC, 含 attn_output_gate) →
+#     qk_rmsnorm_rope → [full_extend 簿记] → store_cache(KVCacheWrite) →
+#     sgl_kernel::fwd(paged attn) → sigmoid_mul(gate) → o_proj mm
+#   MoE 层: 见 moe.yaml MOE.sglang (fused MoE, b3n2 C2 锚)
+# 簿记 op (gdn_extend/full_extend/custom_device_ctx/gt/sub/cat/copy_) 为 host/零成本,
+#   不入建模清单 — 对齐脚本既有口径; GCU flavor 差异 (conv1d/transpose 单列) 由
+#   对齐脚本 GCU_FLA_KERNEL_MAP 消化, 模型级入口先落 H20 口径。
+# decode 段: M=1 + GDN_RecurrentFwd (状态 h0/ht 读写, dtype 随 run-conf
+#   feature.mamba_state_bpe — 4=fp32 缺省 / 2=bf16 P76 生产 mamba_ssm_dtype,
+#   mt-01e7e393f88c ①) 替换 chunk 族 —
+#   decode 循环 (model.py) 传 stage='decode', 无 decode 段模块 fallback fwd。
+# 变体优先级: dict 插入序 — sglang 键最前, gdn/dsv4_hybrid/sequence_parallel 不再命中。
+#
+# ms-e5d76e48 Phase4 (mt-33eab4f4d005) sglang 推理纯 TP 建模:
+#   TP>1 时注意力头维/FFN 维 ÷T (qkv 列并行 N/T; o_proj 行并行 K/T +
+#   allreduce)。T=1 全部 /T 为恒等, base 变体与原直 op 条目逐位同形
+#   (Phase2 回归门); EP>1 腿 (deepep dispatch/combine, T8+EP8 /
+#   DP8+EP8) 不走本链 — 变体选择排他式, EP 腿另排 (C1 排序: 分布式
+#   支持 → GCU 曲线实测轴)。
+
+# sglang 行并行: 权重沿输入 K 分片 (注意力本地头输出 / 共享专家 MF/T),
+# 每 rank 输出 [M, N] partial → allreduce — 与 megatron RowParallelLinear
+# ([M,K,N/T] 输出侧分片) 语义不同, 故独立层。
+SglRowParallelLinear:
+  shape: [M, K, N]
+  feature:
+    - tensor_parallel
+  base:
+    fwd:
+    - layer::Gemm;[M, K/T, N]
+  tensor_parallel:
+    fwd:
+    - layer::Gemm;[M, K/T, N]
+    - sglang::custom_allreduce;[M, N]
+
+# MoE 出口: base = moe_sum_reduce 原语义 (共享+路由 partial 本地和);
+# TP>1 追加 allreduce (共享专家 SMF/T partial + 路由 fused experts
+# MF/T partial → 本地 moe_sum_reduce 后单次 allreduce, sglang TP MoE
+# 每层一次)。EP>1 时 deepep combine 自带归约, 不得走本变体。
+SglMoECombine:
+  shape: [M, N]
+  feature:
+    - tensor_parallel
+  base:
+    fwd:
+    - sgl_kernel::moe_sum_reduce;[M, N]
+  tensor_parallel:
+    fwd:
+    - sgl_kernel::moe_sum_reduce;[M, N]
+    - sglang::custom_allreduce;[M, N]
+
+# sglang EP MoE 出口 (M1a-4, mt-9903443582f9): deepep combine 已在 a2a 返回
+# 面做 unpermute + topk 加权和 → 本地仅剩 shared(可能 TP partial) + routed
+# 的 add; moe_sum_reduce 的 topk·MN 读字节面在此重计 (纯 TP 链它合并的
+# [M,topk,N] 路由输出在 EP 链已由 combine 求和)。T>1 时 shared partial →
+# 单次 allreduce (SglMoECombine tensor_parallel 同型); TP1+EP (pureep) 无 AR。
+SglMoECombineEP:
+  shape: [M, N]
+  feature:
+    - tensor_parallel
+  base:
+    fwd:
+    - aten::add;[M, N]
+  tensor_parallel:
+    fwd:
+    - aten::add;[M, N]
+    - sglang::custom_allreduce;[M, N]
+
+GDNAttnSgl:
+  shape: [B, M, N, LNKH, LNVH, LKHD, LVHD]
+  feature:
+    - sglang
+  sglang:
+    fwd:
+      - sgl_kernel::gemma_rmsnorm;[B*M, N]
+      - layer::ColumnParallelLinear;[B*M, N, 6*N]
+      # ms-e5d76e48 Phase3 卡4: in_proj ba 投影独立 mm callsite (trace 实证
+      # 64x2048x12288 qkvz + 64x2048x64 ba 两 launch; Phase2 曾并入 6N 面漏计)。
+      - aten::mm;[B*M, N, 2*LNVH/T]
+      - q36seg::fla::qkvzba_split;[B*M, 6*N/T]
+      - sglang_fla::fused_gdn_gating;[B*M, LNVH/T]
+      - sglang_fla::l2norm_fwd;[B*M, LNKH/T, LKHD]
+      - sglang_fla::chunk_local_cumsum_scalar;[B*M, LNVH/T]
+      - sglang_fla::chunk_gated_delta_rule_fwd_intra;[B*M, LNKH/T, LKHD]
+      - sglang_fla::recompute_w_u_fwd;[B*M, LNVH/T, LVHD]
+      - sglang_fla::chunk_gated_delta_rule_fwd_h;[B*M, LNVH/T, LVHD]
+      - sglang_fla::chunk_fwd_o;[B*M, LNVH/T, LVHD]
+      - sglang_fla::rms_norm_gated;[B*M, LNVH/T, LVHD]
+      - layer::SglRowParallelLinear;[B*M, LNVH*LVHD, N]
+    decode:
+      - sgl_kernel::gemma_rmsnorm;[B, N]
+      - layer::ColumnParallelLinear;[B, N, 6*N]
+      # Phase3 卡4: decode ba 投影 mm (2x2048x64 实测锚, 30 GDN 层 Σ~45µs)。
+      - aten::mm;[B, N, 2*LNVH/T]
+      - q36seg::fla::qkvzba_split;[B, 6*N/T]
+      - sglang_fla::fused_recurrent_gated_delta_rule_packed_decode;[B, LNKH/T, LKHD, LNVH/T, LVHD]
+      - sglang_fla::rms_norm_gated;[B, LNVH/T, LVHD]
+      - layer::SglRowParallelLinear;[B, LNVH*LVHD, N]
+
+FAAttnSgl:
+  shape: [B, H, M, KC, N, KV, NKV]
+  feature:
+    - sglang
+  sglang:
+    fwd:
+      - sgl_kernel::gemma_fused_add_rmsnorm;[B*M, N]
+      # Phase4 TP: q 头 H/T; GQA KV 头 T>NKV 时按 rank 复制 (每 rank
+      # ceil 口径 1 头, T=1 恒等原式)。
+      - layer::Gemm;[B*M, N, (2*H/T+2*(NKV/T if NKV>=T else 1))*KC]
+      - q36seg::fla::qk_rmsnorm_rope;[B*M, (H/T+(NKV/T if NKV>=T else 1))*KC]
+      - sglang::store_cache;[B*M, (NKV/T if NKV>=T else 1)*KC]
+      # ms-e5d76e48 Phase2: FA flat 口径 [B, S_q, D, S_kv, NH, NH_kv, D_qk] —
+      # 原 [B*H, ...] 把 32 当 batch → io ~16x 高估 (prefill 218ms 假象);
+      # ;causal 透传 op kwargs (全上下文 S_q=S_kv 自注意折半; decode q 在
+      # 末位不折, 故 decode 条目不带) — 对齐脚本 run_op 显式无 causal 路径
+      # 不受影响 (64-tok 窗口行非因果口径保持)。
+      - sgl_kernel::fwd;[B, M, KC, KV, H/T, (NKV/T if NKV>=T else 1), -1];causal
+      - q36seg::fla::sigmoid_mul;[B*M, (H/T)*KC]
+      - layer::SglRowParallelLinear;[B*M, H*KC, N]
+    decode:
+      - sgl_kernel::gemma_fused_add_rmsnorm;[B, N]
+      - layer::Gemm;[B, N, (2*H/T+2*(NKV/T if NKV>=T else 1))*KC]
+      - q36seg::fla::qk_rmsnorm_rope;[B, (H/T+(NKV/T if NKV>=T else 1))*KC]
+      - sglang::store_cache;[B, (NKV/T if NKV>=T else 1)*KC]
+      - sgl_kernel::fwd;[B, 1, KC, KV, H/T, (NKV/T if NKV>=T else 1), -1]
+      - q36seg::fla::sigmoid_mul;[B, (H/T)*KC]
+      - layer::SglRowParallelLinear;[B, H*KC, N]
+
+CodeEnvDecoder:
+  shape: [L, B, H, M, K, N, F, KV]
+  num_layers: L
+  feature:
+    - sglang
+    - dsv4_hybrid
+    - gdn
+    - sequence_parallel
+  sglang:
+    fwd:
+      - layer::GDNAttnSgl;[B, M, N, LNKH, LNVH, LKHD, LVHD];gdn_layers
+      # Phase3 卡4: sglang MoE 全 token 流 (B*M — trace 实证 64=2x32;
+      # 曾漏 B 因子 → prefwin MoE 行 io/权读减半)。
+      - layer::MOE;[B*M, N]
+      - layer::FAAttnSgl;[B, H, M, KC, N, KV, NKV];fa_layers
+    decode:
+      - layer::GDNAttnSgl;[B, M, N, LNKH, LNVH, LKHD, LVHD];gdn_layers
+      - layer::MOE;[B*M, N]
+      - layer::FAAttnSgl;[B, H, M, KC, N, KV, NKV];fa_layers
+  base:
+    fwd:
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::moe_attention;[B, H, M, K, N, KV, NKV]
+      - layer::Add;[B*M/T, N]
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::dispatch;[B*M, N]
+      - layer::moe_experts;[B*M*MRT/EP, N, MF]
+      - layer::combine;[B*M, N]
+      - layer::Add;[B*M/T, N]
+    bwd:
+      - layer::Add;[B*M/T, N]
+      - layer::combine;[B*M, N]
+      - layer::moe_experts;[B*M*MRT/EP, N, MF]
+      - layer::dispatch;[B*M, N]
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::Add;[B*M/T, N]
+      - layer::moe_attention;[B, H, M, K, N, KV, NKV]
+      - layer::RMSNorm;[B*M/T, N]
+  dsv4_hybrid:
+    fwd:
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::DSv4Attention;[B, H, M, K, N, KV]
+      - layer::Add;[B*M/T, N]
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::dispatch;[B*M, N]
+      - layer::moe_experts;[B*M*MRT/EP, N, MF]
+      - layer::combine;[B*M, N]
+      - layer::Add;[B*M/T, N]
+    bwd:
+      - layer::Add;[B*M/T, N]
+      - layer::combine;[B*M, N]
+      - layer::moe_experts;[B*M*MRT/EP, N, MF]
+      - layer::dispatch;[B*M, N]
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::Add;[B*M/T, N]
+      - layer::DSv4Attention;[B, H, M, K, N, KV]
+      - layer::RMSNorm;[B*M/T, N]
+  gdn:
+    fwd:
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::moe_attention;[B, H, M, K, N, KV, NKV];gdn_layers
+      - layer::Add;[B*M/T, N]
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::dispatch;[B*M, N]
+      - layer::moe_experts;[B*M*MRT/EP, N, MF]
+      - layer::combine;[B*M, N]
+      - layer::Add;[B*M/T, N]
+      - layer::moe_attention;[B, H, M, K, N, KV, NKV];fa_layers
+    bwd:
+      - layer::moe_attention;[B, H, M, K, N, KV, NKV];fa_layers
+      - layer::Add;[B*M/T, N]
+      - layer::combine;[B*M, N]
+      - layer::moe_experts;[B*M*MRT/EP, N, MF]
+      - layer::dispatch;[B*M, N]
+      - layer::RMSNorm;[B*M/T, N]
+      - layer::Add;[B*M/T, N]
+      - layer::moe_attention;[B, H, M, K, N, KV, NKV];gdn_layers
+      - layer::RMSNorm;[B*M/T, N]

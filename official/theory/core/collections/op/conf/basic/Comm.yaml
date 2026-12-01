@@ -1,3 +1,26 @@
+# Comm ops 约定 (与 hardware_base.get_ccl_latency ring 模型一致):
+#   G = collective 组大小 (标准 8-GPU 节点; run_op 未配置 parallel 时默认 8,
+#       device.yaml 可用 link.comm_world 覆盖)。
+#   ring 流量: AG/RS 每 rank 发送 (G-1)×shard bytes; AR 每 rank 发送 2(G-1)/G×N;
+#   链路带宽 = D-D/2 (D-D 为双向聚合带宽, ring 收发并发取单向份额)。
+#   G=2 时与旧公式 N/(D-D/G) 数值完全一致。
+#   alpha-beta (2026-09-02 allreduce 校准): latency = comm_alpha (固定集合通信
+#   时延, device.yaml link.comm_alpha) + ring 流量/BW; 标量同步类 (消息 ≤
+#   link.comm_sync_wait.max_bytes, 如 1 元素 loss/grad-norm/overflow AR) 额外加
+#   comm_sync_wait — NCCL kernel 自旋等待最后到达 rank, wall 时长吸收跨卡 skew
+#   (L4E128 H20 实测 7 次/step 合计 84964.4µs, 摊销 12138µs/次)。
+#   小消息 AG 同类 (2026-09-03 dispatch AG 校准, E-KRN-125): MoE dispatch/
+#   元数据 AG (每 rank ≤KB) 的 RING_LL kernel wall 同样吸收 skew, 用 per-ccl
+#   门限 allgather {max_bytes: 4096, wait: 65} 建模 (KB 级 AR 不受影响)。
+#   optimizer per-step 行口径: theory = per-call latency × calls_per_iter。
+#   io 字段契约 (2026-10-08 mt-def8d8d7ab96 双乘修复钉死): comm 族的 io 是
+#   网络流量乘子 (作用于 message 元素数), 不是 1D 族的 HBM 读写系数 —
+#   ring 流量因子 (G-1)×shard / 2(G-1)/G×N 已在 get_ccl_latency 内部计入,
+#   字节数 (×bpe) 也在函数内部换算。标准集合通信 (AG/RS/AR/A2A) 乘子恒为 1;
+#   仅真实的网络放大 op 用 >1 (如 DeepEP Dispatch/Combine topk=6, DSA.yaml)。
+#   历史遗留的 io: 2 (HBM 整缓冲读写口径) 曾与函数内 bpe 双乘致流量 2×,
+#   2026-09-04 910b41c 起经 resolve_schema 白名单实际作用于全部 c10d/vllm
+#   拼写 (f18cf25 的 a2a 373.5µs 校准本就未含该系数), 统一回 1。
 op::AllGather:
   type: std
   size:
@@ -9,4 +32,100 @@ op::AllGather:
     - input:<H> -> G*<H>
     - input:<NxKxH> -> G*<NxKxH>
   flops: 0
-  io: 2
+  io: 1
+
+# ── sglang custom allreduce (M1b C15, 2026-11-13 @91 微基准 ws2/ws4) ──
+# decode 面 ≤8MB one/two-shot 全互联: 平坦 α≈11µs (vs NCCL α25 训练标定);
+# >max_bytes 服务端回退 NCCL → get_ccl_latency 转 allreduce ring 模型。
+# 仅 q36 sglang 变体消费 (module conf sglang::custom_allreduce 条目);
+# 非 H20SXM SKU 无 link.custom_ar 配置时同样回退 ring 模型。
+op::CustomAllReduce:
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+    K: [1, 2, 4, 8]
+    H: [8, 32, 16384]
+    G: [8]
+  schema:
+    - input:<H> -> G*<H>
+    - input:<NxKxH> -> G*<NxKxH>
+  flops: 0
+  io: 1
+
+# ── sglang deepep a2a (M1a-4, mt-9903443582f9; q36 面 topk=8) ──
+# 与 DSA.yaml op::DeepEPDispatch/Combine (dsv4 topk=6) 同型不同 flavor:
+# 命名含 'alltoall' (归一化后) 使 hardware_base ccl 家族选择器全套命中 —
+# compute_DD_in_Node alltoall 分支取 G=parallel.ep、get_ccl_latency a2a
+# (G-1)/G 因子 (f18cf25 口径)、comm_alpha.alltoall 协议 floor; dsv4 旧名
+# 'deepepdispatch' 不含 alltoall 落 T=2 兜底 (休眠路径, 无消费链)。
+# 流量口径: 每 rank 本地 token [T,H] × topk 份 (sglang deepep normal/low-latency
+# dispatch); combine 为逆向同量 (expert 输出 [*,H] 返 owner rank), 本地
+# unpermute+weighted_sum ≈ alpha 项 (同 DSA.yaml 注记)。q36 topk=MRT=8
+# (qwen3.5/3.6-35b, model conf moe_router_topk: 8)。
+op::DeepEPAllToAllDispatch:
+  type: comm
+  function: 'sglang deepep dispatch a2a: tokens [T,H] → 按 router topk 发往
+    expert 属主 rank。网络流量 = T·H·bpe·topk (每 token 发 topk 份, topk=8
+    @q36); a2a 模型: (G-1)/G × 数据量 / D-D 带宽 + alpha (get_ccl_latency
+    alltoall 分支内部因子); 本地 permute ≈ alpha 项'
+  size:
+    N: [32768]
+    H: [2048]
+  schema:
+  - tokens:<TxH> -> dispatched:<TxKxH>
+  distributions:
+    tokens: input
+  flops: 0
+  io: 8
+op::DeepEPAllToAllCombine:
+  type: comm
+  function: 'sglang deepep combine a2a: expert 输出按 owner rank 返回 + 本地
+    unpermute + topk 加权和。网络流量 = T·H·bpe·topk (dispatch 逆向, topk=8
+    @q36); 本地 weighted_sum ≈ alpha 项 (不入字节面)'
+  size:
+    N: [32768]
+    H: [2048]
+  schema:
+  - dispatched:<TxKxH> -> combined:<TxH>
+  distributions:
+    dispatched: input
+  flops: 0
+  io: 8
+op::AllToAll:
+  # AllToAll: 每 rank 发送本地 1/G 数据至其余 rank (含自留)。
+  # io=1: ring a2a 流量 ≈ (G-1)/G×N 由 get_ccl_latency 的 (T-1)/T 因子建模
+  # (f18cf25 校准 alltoall theory 373.5µs vs 实测 374.3µs, 无额外系数)。
+  type: comm
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+    K: [1, 2, 4, 8]
+    H: [8, 32, 16384]
+    G: [8]
+  schema:
+    - input:<NxKxH> -> <NxKxH>
+  flops: 0
+  io: 1
+op::ReduceScatter:
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+    K: [1, 2, 4, 8]
+    H: [8, 32, 16384]
+    G: [8]
+  schema:
+    - input:<H> -> G*<H>
+    - input:<NxKxH> -> G*<NxKxH>
+  flops: 0
+  io: 1
+op::AllReduce:
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+    K: [1, 2, 4, 8]
+    H: [8, 32, 16384]
+    G: [8]
+  schema:
+    - input:<H> -> G*<H>
+    - input:<NxKxH> -> G*<NxKxH>
+  flops: 0
+  io: 1

@@ -5,6 +5,8 @@ from . import (
    comm,
    embedding,
    conv,
+   conv1d,
    flash_attn,
+   gdn,
    memory_ops,
 )

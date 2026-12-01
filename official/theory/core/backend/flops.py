@@ -313,7 +313,7 @@ class Config:
 
 
 def main():
-    num_floating_point_operations(Config(), batch_size=128)
+    total_flops = num_floating_point_operations(Config(), batch_size=128)
     print(total_flops)
     print(total_flops/35.83/1e12/148/8)
 

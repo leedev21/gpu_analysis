@@ -1,0 +1,40 @@
+model:
+  name: Hunyuan3_30B
+  size: 30B
+  num_layers: 48
+  hidden_size: 2048
+  num_attention_heads: 32
+  attention_type: multihead
+  experimental_attention_variant: null
+  first_k_dense_replace: 0
+  n_routed_experts: 128
+  moe_router_topk: 8
+  n_shared_experts: 0
+  vocab_size: 128000
+theory_output:
+  iteration-time: 0.0
+  MFU%: 0.0
+  tflops_per_sec_per_device: 0
+  tokens_per_sec_per_device: 0
+  per_mb_ms: 0.0
+  step_wall_ms: 0.0
+  bubble: 0.0
+  n_dense_layers: 0
+  n_moe_layers: 1
+  moe_overlap: false
+modules:
+- metric_key: embedding_fwd
+  description: Embedding (fwd)
+  latency_ms: 0.0
+- metric_key: post_loss_fwd
+  description: Post-loss (fwd)
+  latency_ms: 0.0
+- metric_key: moe_attention_fwd
+  description: MoE Attention (fwd)
+  latency_ms: 0.0
+- metric_key: moe_experts_fwd
+  description: MoE Experts (fwd)
+  latency_ms: 0.0
+module_list: []
+ops: []
+measured: {}

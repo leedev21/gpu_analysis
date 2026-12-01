@@ -1,9 +1,8 @@
 import pytest
 from theory.core.loaders import loader
-from theory.core.backend import backend
 
 
-@pytest.mark.parametrize("path", ["../../training/readout/5.0/bossa_nova"])
+@pytest.mark.parametrize("path", ["readout/bossa_nova"])
 def test_nsys_loader(
     path: str,
 ):

@@ -1,0 +1,646 @@
+# Elementwise + Transcendental + Reduction semantic models
+
+op::Add:
+  description: "Elementwise addition: C = A + B"
+  category: elementwise
+  inputs:
+    - {name: A, role: activation, shape: [...]}
+    - {name: B, role: activation, shape: [...]}
+  outputs:
+    - {name: C, shape: [...]}
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: elementwise
+    flops_formula: "1 * N"
+    io_formula: "3 * N"
+    activation_formula: "N"
+    fwd_bwd_scale: 3
+  precision: {sensitive: false, bitmatch: true}
+  distributions: {A: input, B: input}
+
+op::Sub:
+  description: "Elementwise subtraction: C = A - B"
+  category: elementwise
+  inputs: [{name: A, role: activation}, {name: B, role: activation}]
+  outputs: [{name: C}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: elementwise, flops_formula: "1 * N", io_formula: "3 * N", activation_formula: "N", fwd_bwd_scale: 3}
+  precision: {sensitive: false, bitmatch: true}
+
+op::Mul:
+  description: "Elementwise multiplication: C = A * B"
+  category: elementwise
+  inputs: [{name: A, role: activation}, {name: B, role: activation}]
+  outputs: [{name: C}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: elementwise, flops_formula: "1 * N", io_formula: "3 * N", activation_formula: "N", fwd_bwd_scale: 3}
+  precision: {sensitive: false, bitmatch: true}
+
+op::Div:
+  description: "Elementwise division: C = A / B"
+  category: elementwise
+  inputs: [{name: A, role: activation}, {name: B, role: activation}]
+  outputs: [{name: C}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: elementwise, flops_formula: "1 * N", io_formula: "3 * N", activation_formula: "N", fwd_bwd_scale: 3}
+  precision: {sensitive: true, ulp: {fp16: 2, bf16: 2, fp32: 0}, risk_ops: [division]}
+  support_safety_acc: true
+
+op::Silu:
+  description: "SiLU activation: C = A * sigmoid(A)"
+  category: elementwise
+  subcategory: transcendental
+  inputs: [{name: A, role: activation}]
+  outputs: [{name: C}]
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: elementwise
+    flops_formula: {1D: "1 * N", SFU: "1 * N"}
+    io_formula: "2 * N"
+    activation_formula: "N"
+    fwd_bwd_scale: 3
+  precision: {sensitive: true, ulp: {fp16: 3, bf16: 3, fp32: 1}, risk_ops: [sigmoid, multiplication]}
+
+op::Gelu:
+  description: "GELU activation: C = A * 0.5 * (1 + erf(A / sqrt(2)))"
+  category: elementwise
+  subcategory: transcendental
+  inputs: [{name: A, role: activation}]
+  outputs: [{name: C}]
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: elementwise
+    flops_formula: {1D: "1 * N", SFU: "1 * N"}
+    io_formula: "2 * N"
+    activation_formula: "N"
+    fwd_bwd_scale: 3
+  precision: {sensitive: true, ulp: {fp16: 3, bf16: 3, fp32: 1}, risk_ops: [erf, multiplication]}
+
+op::Exp:
+  description: "Elementwise exponential: C = exp(A)"
+  category: elementwise
+  subcategory: transcendental
+  inputs: [{name: A, role: activation}]
+  outputs: [{name: C}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: elementwise, flops_formula: {SFU: "1 * N"}, io_formula: "2 * N", activation_formula: "N", fwd_bwd_scale: 3}
+  precision: {sensitive: true, ulp: {fp16: 3, bf16: 3, fp32: 1}, risk_ops: [exp]}
+
+op::Rope:
+  description: "Rotary position embedding"
+  category: elementwise
+  subcategory: rope
+  inputs: [{name: tensor, role: activation, shape: [N, H]}, {name: freqs, role: activation, shape: [H]}]
+  outputs: [{name: rotated, shape: [N, H]}]
+  bindings: {N: "input[0][-2]", H: "input[0][-1]"}
+  compute:
+    pattern: elementwise
+    flops_formula: "16 * N * H"
+    io_formula: "2 * N * H"
+    io_pattern: strided
+    activation_formula: "N * H"
+    fwd_bwd_scale: 3
+  precision: {sensitive: true, ulp: {fp16: 2, bf16: 2, fp32: 0}, risk_ops: [cos, sin, multiplication]}
+
+op::RMSNormFwd:
+  description: "RMS normalization forward"
+  category: reduction
+  subcategory: norm
+  inputs: [{name: A, role: activation, shape: [M, N]}, {name: weight, role: weight, shape: [N]}]
+  outputs: [{name: C, shape: [M, N]}]
+  bindings: {M: "input[0][-2]", N: "input[0][-1]"}
+  compute:
+    pattern: reduction
+    flops_formula: {1D: "8 * M * N", SFU: "1 * M * N"}
+    io_formula: "2 * M * N"
+    params_formula: "N"
+    activation_formula: "M * N"
+    fwd_bwd_scale: 3
+  precision: {sensitive: true, ulp: {fp16: 4, bf16: 4, fp32: 1}, accumulation: fp32, risk_ops: [mean, rsqrt, multiplication]}
+
+op::RMSNormBwd:
+  description: "RMS normalization backward"
+  category: reduction
+  subcategory: norm
+  inputs:
+    - {name: grad_output, role: grad_output, shape: [M, N]}
+    - {name: input, role: activation, shape: [M, N]}
+    - {name: weight, role: weight, shape: [N]}
+  outputs: [{name: grad_input, shape: [M, N]}]
+  bindings: {M: "input[0][-2]", N: "input[0][-1]"}
+  compute:
+    pattern: reduction
+    flops_formula: {1D: "9 * M * N", SFU: "1 * M * N"}
+    io_formula: "3 * M * N"
+    params_formula: "N"
+    activation_formula: "M * N"
+  precision: {sensitive: true, ulp: {fp16: 4, bf16: 4, fp32: 1}, accumulation: fp32}
+
+op::NormTwo:
+  description: "L2 vector norm forward (aten::linalg_vector_norm, ord=2): single-pass reduction, read N + write scalar"
+  category: reduction
+  subcategory: norm
+  inputs: [{name: A, role: activation, shape: [...]}]
+  outputs: [{name: norm, shape: [1]}]
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: reduction
+    flops_formula: "1 * N"
+    io_formula: "1 * N"
+    activation_formula: "N"
+    fwd_bwd_scale: 11.8
+  precision: {sensitive: true, ulp: {fp16: 4, bf16: 4, fp32: 1}, accumulation: fp32, risk_ops: [sqrt, division]}
+  calibration: >-
+    op-analyze 20261009-resid-h20-2 裁决① t-a1e0dc9f5852: fwd ~2.0TB/s
+    eff @H20HGX141 bf16 (0.98ps/elem 变量项 + ~6us eager 固定项)。
+    复核批 op-analyze 20261111-opanalyze-e2e2 collect t-759b9fed5831
+    (mt-47e003261d29 消费): T_fwd = max(1.5us floor, k_fwd*N) —
+    k_fwd(82 H20-96G eager S2)=1.00~1.10 ps/elem (420.16us@419.8M,
+    bw_eff 1980GB/s), k_fwd(107 H20HGX141 graph S1)=0.775~1.06;
+    与 t-c09261969302 复现偏差 <=6%; 弃 1.5us floor-only 口径
+    (numel>=5e7 归约类禁用 floor-only theory — 修正③)。
+
+op::NormTwoBwd:
+  description: "L2 vector norm backward: autograd composite chain (div/mul/expand/sum) ≈ 10.8 full-tensor passes"
+  category: reduction
+  subcategory: norm
+  inputs: [{name: A, role: activation, shape: [...]}]
+  outputs: [{name: grad_input, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: reduction
+    flops_formula: "1 * N"
+    io_formula: "10.8 * N"
+    activation_formula: "N"
+  precision: {sensitive: true, ulp: {fp16: 4, bf16: 4, fp32: 1}, accumulation: fp32}
+  calibration: >-
+    op-analyze 20261009-resid-h20-2 裁决① t-a1e0dc9f5852: H20HGX141
+    bf16 54.6M-419.8M 实测 10.9-11.3ps/elem 恒定, bwd/fwd 10.48-11.04
+    (m=10.8)。复核批 op-analyze 20261111-opanalyze-e2e2 collect
+    t-759b9fed5831 (mt-47e003261d29 消费): k_bwd=10.86~11.74 ps/elem
+    (141G s1-fwd 分解, 均值 11.43; 96G 交叉口径 10.86-11.29, 跨代差
+    <5% 共用); fwd+bwd 总斜率 k_fwd_bwd 实测 11.91~12.86 (大 N 收敛
+    ~11.9-12.4), 推荐 k_fwd_bwd=12.0 ps/elem — bwd 等效 ~13.4x fwd
+    单 pass, 有效流量 21.6B/elem (io=10.8N bf16) vs 理论下限 4B/elem
+    (缺 6~7x 建模 = 多 pass 归约结构)。registry 口径 (backfill
+    floor 175us + t_io*(1+10.8)) 四 shape db_ratio 1.00-1.18 >=1;
+    12.0ps 为大 N 斜率参考, 小 N 需 floor 项保 db_ratio>=1。
+
+op::DTE:
+  description: "Data transfer / memory copy (dtype transform)"
+  category: memory
+  inputs: [{name: src, role: activation, shape: [...]}]
+  outputs: [{name: dst, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: copy, flops_formula: "0", io_formula: "2 * N", activation_formula: "N"}
+  precision: {sensitive: false, bitmatch: true}
+
+op::Clone:
+  description: "D2D contiguous copy (aten::clone/copy_/contiguous): traffic = 2*numel*sizeof, two-segment bandwidth model"
+  category: memory
+  subcategory: d2d_copy
+  trace_refs: [aten::clone, aten::copy_, aten::contiguous]
+  inputs: [{name: src, role: activation, shape: [...]}]
+  outputs: [{name: dst, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: copy
+    # traffic = 2*N 元素 (读+写); latency 两段式, per-HW 常数落
+    # device.yaml storage.copy_model (CopyModelMixin 消费):
+    #   HBM 区: t = alpha_us + traffic_MB / hbm_gbs
+    #   L2 驻留区 (traffic <= l2_gate_mb): t = traffic_MB / l2_gbs (无 launch 项)
+    # 仅 calibrated 口径生效; upper_bound / 未配置 HW / legacy_curve 豁免
+    # 回落通用曲线。
+    flops_formula: "0"
+    io_formula: "2 * N"
+    activation_formula: "N"
+  precision: {sensitive: false, bitmatch: true}
+  calibration: >-
+    op-analyze 20261111-opanalyze-e2e2 collect t-24cb27696eb1 裁决①
+    (mt-47e003261d29): 107 H20HGX141 graph S1 4 shape — HBM 区
+    t=2.35us+MB/3.90TB/s (65536x2048/7168x7168/4096x4096 拟合残差 <0.5%,
+    有效拷贝带宽 3.9TB/s = 4.0TB/s peak 的 97.5%; 旧 calibrated 曲线
+    ~51%≈2.4TB/s 系统性高估 1.49-2.22x, db_ratio<1 全源); L2 驻留区
+    t=MB/4.50TB/s (24576x192x1 9.4MB 张量, H20 L2 60MB)。期望复算值
+    139.96/55.03/19.55/4.19us (旧 220.85/85.5/28.98/9.3)。L2/HBM 拐点
+    20-40MB 中间点待补固化 (collect advisory)。
+
+op::ApplyExpertBias:
+  description: "TopKRouter._apply_expert_bias: tokens_per_expert[E] += routing_map[N,E].sum(dim=0) (bool map, i64-promoted column reduction + persistent accumulate)"
+  category: reduction
+  trace_refs: [compile::_apply_expert_bias]
+  formula: "tokens_per_expert[e] += Σ_{n=0}^{N-1} int64(routing_map[n,e])"
+  inputs: [{name: routing_map, role: index, shape: [N, E]}]
+  outputs: [{name: tokens_per_expert, shape: [E]}]
+  bindings: {N: "input[0][-2]", E: "input[0][-1]"}
+  compute:
+    pattern: reduce_promote
+    # config guard: moe_router_enable_expert_bias (DSV4-Flash/Hunyuan3 on,
+    # qwen3.5-35b off → empty compiled graph, zero GPU kernels, kb E-KRN-131).
+    # Enabled ATen path: fill i64[E] + direct_copy bool→i64 [N,E] (1B read +
+    # 8B write) + 2-stage column reduce (8B read) + [E] float accumulate
+    # = 17B per input element; narrow-column reduction (few CTAs) + 4 serial
+    # small kernels → strided io_pattern.
+    flops_structure:
+      1D: ["promote+add: 1 * N * E"]
+    flops_formula: "1 * N * E"
+    io_formula: "8.5 * N * E"
+    io_pattern: strided
+    activation_formula: "E"
+  precision: {sensitive: false, bitmatch: false, accumulation: i64}
+  distributions: {routing_map: index}
+
+op::MoEUnpermute:
+  description: "TE MoE unpermute w/ mask map (te_moe::unpermute_mask_map_fwd): per token gather topk routed rows via row_id_map indirection + fp32 sum → 1 output row"
+  category: memory
+  subcategory: gather_reduce
+  inputs:
+    - {name: inp, role: activation, shape: [P, H]}
+    - {name: row_id_map, role: index, shape: [T, "2E+1"]}
+  outputs:
+    - {name: out, shape: [T, H]}
+  bindings: {P: "input[0][-2]", H: "input[0][-1]", T: "output[0][-2]"}
+  compute:
+    pattern: gather_reduce
+    # out[t,:] = Σ_idx inp[row_id_map[t,idx],:] (fp32 accum, topk=n_routed
+    # terms; merging_probs=None → plain sum). grid=(T, cdiv(H,BLOCK)), serial
+    # loop per token: dependent scalar load row_id_map[t,idx] then BLOCK-wide
+    # gather read + cvt/add. Reads all P routed rows, writes T=P/topk rows.
+    # Row-granular scattered access → gather_scatter BW factor; row_id_map
+    # read (T×(2E+1) i32, ~3% traffic) absorbed into the pattern factor.
+    flops_formula: "2 * P * H"
+    io_formula: "P * H + T * H"
+    io_pattern: gather_scatter
+    activation_formula: "T * H"
+  precision: {sensitive: false, bitmatch: false, accumulation: fp32}
+  distributions: {inp: input}
+
+op::MoEPermute:
+  description: "TE MoE permute w/ mask map (te_moe::permute_mask_map_fwd, dispatch): row_id_map build (3-pass column cumsum + per-token bitonic argsort over routing_map) + per-token topk scatter of inp rows to expert-sorted dst rows (prob==0 padding zero-fill)"
+  category: memory
+  subcategory: scatter_expand
+  trace_refs: [te_moe::permute_mask_map_fwd]
+  inputs:
+    - {name: inp, role: activation, shape: [T, H]}
+    - {name: routing_map, role: index, shape: [T, E]}
+  outputs:
+    - {name: out, shape: [P, H]}
+  bindings: {T: "input[0][-2]", H: "input[0][-1]", E: "input[1][-1]", P: "output[0][-2]"}
+  compute:
+    pattern: scatter_expand
+    # out[row_id_map[t,idx],:] = inp[t,:] for idx in [0, n_routed) (topk
+    # terms, P = T*topk padded rows); probs[t,e]==0 slots zero-filled.
+    # make_row_id_map: 3 triton passes (routing_map column cumsum ×2 +
+    # per-token E-elem bitonic argsort) → row_id_map [T, 2E+1]. _permute_kernel
+    # grid=(T, cdiv(H,BLOCK)): serial loop per token — dependent scalar loads
+    # (dst_row, expert_idx, prob) then BLOCK-wide scatter store. Reads T rows,
+    # writes P=T×topk rows (8× expansion). Write side is row-indirect but
+    # expert-grouped + fire-and-forget (vs unpermute latency-exposed gather):
+    # H20 effective BW 1.47TB/s (37% peak) vs unpermute 0.71TB/s (18%) →
+    # scatter io_pattern factor (H20SXM 0.47, default 0.3). probs gathered
+    # read (T×topk f32, ~0.1%) + row_id_map internal traffic (~10%) absorbed
+    # into the calibrated factor.
+    flops_structure:
+      1D: ["select+predicated store: 2 * T * H", "row_id_map argsort+scan: ~26 * T * H @E=128 (serial-small, absorbed)"]
+    flops_formula: "2 * T * H"
+    io_formula: "T * H + T * E + P * H"
+    io_pattern: scatter
+    activation_formula: "P * H"
+  precision: {sensitive: false, bitmatch: true}
+  distributions: {inp: input, routing_map: index}
+
+op::ChunkSortMap:
+  description: "TE MoE chunk-sort row map (triton::_make_chunk_sort_map_kernel, te_moe::chunk_sort_fwd dispatch): per-token scan of split_sizes[S]/sorted_indices[S] → dst_rows[N] (i32)"
+  category: reduction
+  subcategory: scan
+  inputs:
+    - {name: split_sizes, role: activation, shape: [S]}
+    - {name: sorted_indices, role: activation, shape: [S]}
+    - {name: dst_rows, role: activation, shape: [N]}
+  outputs:
+    - {name: dst_rows, shape: [N]}
+  bindings: {N: "input[2].size", S: "input[0].size"}
+  compute:
+    pattern: per_token_scan
+    # grid=(num_tokens,): each program re-scans all S split sizes (cumsum +
+    # 2×sum + argmax) + indirect gather split_sizes[sorted_indices], stores 1
+    # i32. Latency/scan-bound (~0.05% ALU peak), unique data L1-resident.
+    # SFU coefficient = effective ops per token, calibrated on H20SXM L4E128
+    # dispatch (N=32655, S=128, measured p50 72.0µs), S=128 absorbed.
+    flops_formula: {SFU: "10600 * N"}
+    io_formula: "N + 2 * S"
+    activation_formula: "N"
+  precision: {sensitive: false, bitmatch: true}
+  distributions: {split_sizes: input, sorted_indices: input}
+
+op::TopkRadix:
+  description: "Top-k selection via radix-select (aten::topk CUDA kernel): values[N,k] + indices[N,k] (int64). CASE-FAMILY: fp32 小 K sync-bound 族 (H20 锚定); fused router kernel 用 op::TopkSoftmax"
+  category: reduction
+  subcategory: select
+  inputs: [{name: A, role: activation, shape: [N, K]}]
+  outputs:
+    - {name: values, shape: [N, k]}
+    - {name: indices, shape: [N, k]}
+  bindings: {N: "input[0][-2]", K: "input[0][-1]"}
+  compute:
+    pattern: radix_select
+    # npasses = sizeof(dtype) radix passes (fp32: 4) over all K elements per row
+    # + per-pass 256-bin histogram block-scan + sync + sorted write. Kernel is
+    # latency/sync-bound (~0.1% of ALU peak, k-independent): coefficient is the
+    # effective ops per input element (SFU bucket) calibrated on H20SXM
+    # [4096,64] fp32 measured 61.0us (moe_attention GDN router, gap 26x vs
+    # SFU:1 roofline).
+    # 契约 v2 case-family 限定 (2026-11-12, q35 numalign C5): SFU 1114 系数
+    # 只锚 aten::topk fp32 小 K 路径 (H20); fused router (topk_softmax /
+    # moe_fused_gate) 是 bucket-parallel 扫描族 — 用 op::TopkSoftmax。
+    # 跨族误用实证: q35 [8192,256] 本模型 1540µs vs Libra 5.95µs (257×)。
+    flops_formula: {SFU: "1114 * N * K"}
+    io_formula: "N * K + 3 * N * k"
+    activation_formula: "2 * N * k"
+  precision: {sensitive: true, ulp: {fp32: 2}, risk_ops: [radix_select, index_write]}
+  distributions: {A: input}
+
+op::TopkSoftmax:
+  description: "Fused router top-k + softmax (vllm/sgl topk_softmax_kernel, moe_fused_gate): logits[N,K] → values[N,k] fp32 + indices[N,k] i32 + src_indices[N,k] i32 (softmax 归一化输出)"
+  category: reduction
+  subcategory: select
+  trace_refs: [topk_softmax_kernel, topk_softmax_kernel_gcu400_largeN, topk_per_row_radix]
+  inputs: [{name: A, role: activation, shape: [N, K]}]
+  outputs:
+    - {name: values, shape: [N, k]}
+    - {name: indices, shape: [N, k]}
+    - {name: src_indices, shape: [N, k]}
+  bindings: {N: "input[0][-2]", K: "input[0][-1]"}
+  compute:
+    pattern: bucket_scan
+    # bucket-parallel 扫描 (非 sync-bound radix 串行): per-row 256-bin
+    # histogram 累加 + 桶内 selective 比较链 (k-independent 主项) + softmax
+    # max/sum/div 归一。1D 12/el = histogram(2) + 桶扫描比较(4) + max/sum(3)
+    # + 归一/索引(3); SFU 2/el = exp (softmax)。
+    # 锚 (2026-11-12 C5): q35 Libra [8192,256] th=5.95µs (io 口径 837.72GB/s)
+    # vs 本模型 GCU400 ~4-6µs; GCU sgl [64,128] 实测 16µs ≈ launch 地板;
+    # HY [4369,30720] 实测 2053µs = 对方 util 0.07 实现 gap (C8 标的)。
+    flops_formula: {1D: "12 * N * K", SFU: "2 * N * K"}
+    io_formula: "N * K + 3 * N * k"
+    activation_formula: "3 * N * k"
+  precision: {sensitive: true, ulp: {fp32: 2, bf16: 2}, risk_ops: [topk_tie_break, softmax_exp]}
+  distributions: {A: input}
+
+op::CEScaleGrad:
+  description: "CE 反向梯度缩放 (TE/liger cross_entropy_backward, triton::element_mul_kernel): dlogits[N,V] 原地 ×= grad_output[N] (per-token fp32 标量沿 V 广播)"
+  category: elementwise
+  subcategory: ce_backward
+  trace_refs: [triton::element_mul_kernel]
+  inputs:
+    - {name: x, role: activation, shape: [N, V]}
+    - {name: scale, role: grad_output, shape: [N]}
+  outputs:
+    - {name: x, shape: [N, V]}
+  bindings: {N: "input[0][-2]", V: "input[0][-1]"}
+  compute:
+    pattern: elementwise
+    # grid=(n_rows,): 每 program load 1 个 fp32 标量 grad_output[row] + 行内
+    # BLOCK_SIZE (≤32768) 循环 load/store bf16 (原位); grad_output==1.0 时
+    # kernel 跳过 (末层 CE)。scale 读 N·4B ≈ 16KB (L2 常驻, <0.01%) 吸收;
+    # flops 2/元素 = bf16→fp32 cvt + mul (fp32 promote, store 舍入吸收)。
+    # 校准 (qwen3.5-35b L4E128, kb E-KRN-134): H20SXM 1273.4µs vs 实测
+    # p50 1173.73 (1.08x); 旧 op::Mul io=3N 高估 1.63x。
+    flops_formula: "2 * N * V"
+    io_formula: "2 * N * V"
+    activation_formula: "N * V"
+    fwd_bwd_scale: 1                 # 本身即 CE bwd 子步骤, 无自身 bwd
+  precision: {sensitive: false, bitmatch: false}
+  distributions: {x: grad_output}
+
+# ── compile::* 融合区域专用 op (2026-10-08 semfill-v2 G1 对齐) ──────────────
+# 通用 base 族无法承载的多 pass fp32 io 语义; basic 系数见 basic/Compile.yaml。
+
+op::CEPredictedLogits:
+  description: "compile::calculate_predicted_logits (VocabParallelCrossEntropy.calculate_predicted_logits, tensor_parallel/cross_entropy.py:32): logits f32 in-place 减 logits_max + target gather + exp in-place + sum 归约 — 4 pass × 4B per logits-elem"
+  category: elementwise
+  subcategory: ce_forward
+  trace_refs: ["compile::calculate_predicted_logits"]
+  inputs:
+    - {name: logits, role: activation, shape: [N, V]}
+    - {name: target, role: index, shape: [N]}
+    - {name: logits_max, role: activation, shape: [N]}
+  outputs:
+    - {name: exp_logits, shape: [N, V]}
+    - {name: sum_exp_logits, shape: [N]}
+  bindings: {N: "input[0][-2]", V: "input[0][-1]"}
+  compute:
+    pattern: elementwise
+    # 源码: vocab_parallel_logits -= logits_max.unsqueeze(-1) (f32 r+w)
+    # + torch.exp(vocab_parallel_logits, out=exp_logits) (f32 r+w) →
+    # 4 pass × 4B = 16B/elem = io 8 (f16 2B 单位)。semfill-v2 H20 5 行
+    # 实测 ratio 1.2 (2026-10-08, 原 op::Exp io=2 口径失真 4.9×)。
+    flops_formula: {1D: "2 * N * V", SFU: "1 * N * V"}
+    io_formula: "8 * N * V"
+    activation_formula: "N * V"
+    fwd_bwd_scale: 1
+  precision: {sensitive: false, bitmatch: false}
+  distributions: {logits: input}
+
+op::CEGradients:
+  description: "compile::calculate_gradients (VocabParallelCrossEntropy.calculate_gradients): softmax f32 读 + target scatter 更新 (r+w) + grad_output scale (r+w) — 4 pass × 4B per softmax-elem"
+  category: elementwise
+  subcategory: ce_backward
+  trace_refs: ["compile::calculate_gradients"]
+  inputs:
+    - {name: softmax, role: activation, shape: [N, V]}
+    - {name: grad_output, role: grad_output, shape: [N]}
+    - {name: target_mask, role: index, shape: [N]}
+  outputs:
+    - {name: grad_input, shape: [N, V]}
+  bindings: {N: "input[0][-2]", V: "input[0][-1]"}
+  compute:
+    pattern: elementwise
+    # 源码: softmax_update scatter (r+w [N,V] f32) + grad_input *= grad_output
+    # (r+w [N,V] f32) → 4 pass × 4B = io 8。semfill-v2 H20 3 行实测
+    # ratio 1.26 (2026-10-08, 原 op::CEScaleGrad io=2 口径失真 5.1×)。
+    flops_formula: "2 * N * V"
+    io_formula: "8 * N * V"
+    activation_formula: "N * V"
+    fwd_bwd_scale: 1
+  precision: {sensitive: false, bitmatch: false}
+  distributions: {softmax: input}
+
+op::LearnedContract:
+  description: "compile::learned_output_contract (hyper_connection.py:137): n-stream → 1-stream sigmoid 门控加权和 — hidden f32 upcast (r+w) + rsqrt(mean(square)) + F.linear(head_fn) 小 GEMM + sigmoid 门控 + 加权求和 (r+w), ~4 pass × 4B per hidden-elem"
+  category: elementwise
+  subcategory: hyper_connection
+  trace_refs: ["compile::learned_output_contract"]
+  inputs:
+    - {name: hidden_states, role: activation, shape: [S, B, nH]}
+    - {name: head_fn, role: weight, shape: [n, nH]}
+  outputs:
+    - {name: y, shape: [S, B, H]}
+  bindings: {S: "input[0][-3]", H: "input[0][-1] / n", n: "input[1][-2]"}
+  compute:
+    pattern: elementwise
+    # 源码: .to(float32) ×3 (hidden/head_fn/base) + square().mean(-1) +
+    # sigmoid(mixes·scale+base) + pre.unsqueeze(-1)·view(...,n,-1).sum(dim=-2)
+    # ≈ 4 pass × 4B = io 8 + 1D 8 + SFU 1。semfill-v2 H20 9 行实测
+    # ratio 0.91 (2026-10-08, 原 op::DTE io=2 口径失真 3.6×)。
+    flops_formula: {1D: "8 * S * B * nH", SFU: "1 * S * B * nH"}
+    io_formula: "8 * S * B * nH"
+    activation_formula: "S * B * H"
+    fwd_bwd_scale: 1
+  precision: {sensitive: true, ulp: {bf16: 2, fp32: 0}, risk_ops: [rsqrt, sigmoid]}
+  distributions: {hidden_states: input}
+
+op::HPostBDA:
+  description: "compile::native_h_post_bda (hyper_connection.py:75): H_res^T @ residual (bmm n=4 小 GEMM) + h_post ⊙ x expand + add — torch.compile 3 kernel 链 (bmm/mul/add 未完全融合)"
+  category: elementwise
+  subcategory: hyper_connection
+  trace_refs: ["compile::native_h_post_bda"]
+  inputs:
+    - {name: h_post, role: activation, shape: [S, B, n]}
+    - {name: h_res, role: activation, shape: [S, B, n, n]}
+    - {name: original_residual, role: activation, shape: [S, B, n, C]}
+    - {name: x, role: activation, shape: [S, B, C]}
+  outputs:
+    - {name: out, shape: [S, B, n, C]}
+  bindings: {S: "input[2][-4]", n: "input[2][-2]", C: "input[2][-1]"}
+  compute:
+    pattern: elementwise
+    # 源码推导 io ≈ 7× residual-elem (bmm r 2 + mixed w 1 + x_expanded w 1 +
+    # out w 1 + 跨 kernel 重读 ~2); H20 semfill-v2 7 行实测 ≈ 20× (compile
+    # 3-kernel 链未融合 + 小 n=4 bmm 低效), 取实测校准 io 20
+    # (ChunkKktSolve H20 校准先例); 1D = expand/add 链 2。
+    flops_formula: "2 * S * B * n * C"
+    io_formula: "20 * S * B * n * C"
+    activation_formula: "S * B * n * C"
+    fwd_bwd_scale: 1
+  precision: {sensitive: false, bitmatch: false}
+  distributions: {original_residual: input}
+
+op::GDNComputeGBeta:
+  description: "compile::_compute_g_and_beta (gated_delta_net.py, torch.compile): g = exp(A_log)·dt_bias 累加 + 2×sigmoid(alpha)·dt·g 链 + clamp; 输出 g f32 + beta bf16"
+  category: elementwise
+  subcategory: gdn_gate
+  trace_refs: ["compile::_compute_g_and_beta"]
+  inputs:
+    - {name: A_log, role: weight, shape: [H]}
+    - {name: dt_bias, role: weight, shape: [H]}
+    - {name: alpha, role: activation, shape: [B, S, H]}
+    - {name: beta, role: activation, shape: [B, S, H]}
+  outputs:
+    - {name: g, shape: [B, S, H]}
+    - {name: beta_out, shape: [B, S, H]}
+  bindings: {B: "input[2][-3]", S: "input[2][-2]", H: "input[2][-1]"}
+  compute:
+    pattern: elementwise
+    # 源码: reads alpha/beta [B,S,H] + 写 g f32 + beta bf16 ≈ 2r+2w = io 4
+    # per alpha-elem; 1D = exp/sigmoid/mul 链 ≈ 6; SFU = exp+sigmoid 2。
+    # semfill-v2 H20 9 行实测 ratio 1.48 (2026-10-08, 原 op::DTE io=2
+    # 口径失真 2×)。
+    flops_formula: {1D: "6 * B * S * H", SFU: "2 * B * S * H"}
+    io_formula: "4 * B * S * H"
+    activation_formula: "2 * B * S * H"
+    fwd_bwd_scale: 1
+  precision: {sensitive: false, bitmatch: false}
+  distributions: {alpha: input}
+
+op::Softmax:
+  description: "softmax (masked/scaled) fwd — 行归约 (最后维): Y = softmax(X·scale + mask); TE scaled_masked_softmax / aten::_softmax / _log_softmax 同族"
+  category: elementwise
+  subcategory: rowwise_reduction
+  trace_refs: ["te::scaled_masked_softmax_forward", "aten::_softmax", "aten::_log_softmax"]
+  inputs:
+    - {name: X, role: activation, shape: [..., H]}
+    - {name: mask, role: mask, shape: [broadcast], dtype: bool, optional: true}
+  outputs:
+    - {name: Y, shape: [..., H]}
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: elementwise
+    # 源码语义 (TE ScaledMaskedSoftmax / aten softmax fwd): 行内 max+sub+exp+
+    # sum+div 单 pass 融合; io = 2N (读 X + 写 Y, mask S²·1B 忽略);
+    # SFU = 1 (exp per elem); 1D ≈ 5。log_softmax 的 exp+log 双 SFU 近似 1。
+    # 锚: H100PCIE fwd [1,512,1024,1024] bf16 2.15GB/1304.57µs = 82% peak;
+    # H20SXM 单行 fwd 42% peak (graph 捕获行, op-analyze 裁决)。
+    flops_formula: {1D: "5 * N", SFU: "1 * N"}
+    io_formula: "2 * N"
+    activation_formula: "N"
+  bound: "HBM 带宽 (行连续; 归约维度行内驻留)"
+  precision: {sensitive: true, ulp: {fp16: 2, bf16: 2, fp32: 0}, risk_ops: [exp_accumulation]}
+  distributions: {X: input}
+
+op::SoftmaxBwd:
+  description: "softmax bwd — dX = Y∘(dY − Σ_row(dY∘Y)); _softmax_backward_data / _log_softmax_backward_data / te::scaled_masked_softmax_backward 同族"
+  category: elementwise
+  subcategory: rowwise_reduction
+  trace_refs: ["te::scaled_masked_softmax_backward", "aten::_softmax_backward_data", "aten::_log_softmax_backward_data"]
+  inputs:
+    - {name: Y, role: activation, shape: [..., H]}
+    - {name: grad_output, role: grad_output, shape: [..., H]}
+  outputs:
+    - {name: grad_input, shape: [..., H]}
+  bindings: {N: "input[0].size"}
+  compute:
+    pattern: elementwise
+    # 源码语义: 读 Y + 读 dY + 写 dX = io 3N; 1D ≈ 4 (mul+mul+sub+mul);
+    # log_softmax bwd dX = Y∘dY − Σ(dY)·Y − dY 链相当。
+    # 锚: H20SXM bwd [1,512,1024,1024] bf16 3.22GB/933.32µs = 88% peak
+    # (H=32..1024 六点 79-88% 单调, 小 H 行 latency-bound)。
+    flops_formula: {1D: "4 * N"}
+    io_formula: "3 * N"
+    activation_formula: "N"
+  bound: "HBM 带宽 (行连续)"
+  precision: {sensitive: true, ulp: {fp16: 2, bf16: 2, fp32: 0}, risk_ops: [exp_accumulation]}
+  distributions: {Y: input, grad_output: grad_output}
+
+# ── g1-q4-supply (b) 类通用件 (mt-ce02ee492e23, 2026-10-26) ─────────────────
+
+op::Compare:
+  description: "元素级比较 (aten::eq/le → bool 同形输出); 与归约口径 op::Equal (aten::equal) 区分"
+  category: elementwise
+  trace_refs: [aten::eq, aten::le]
+  inputs:
+    - {name: A, role: activation, shape: [...]}
+    - {name: B, role: activation, shape: [...]}
+  outputs: [{name: out, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: elementwise, flops_formula: "1 * N", io_formula: "3 * N", activation_formula: "N"}
+  precision: {sensitive: false, bitmatch: true}
+
+op::Where:
+  description: "条件选择 out = cond ? x : y (aten::where)"
+  category: elementwise
+  trace_refs: [aten::where]
+  inputs:
+    - {name: cond, role: activation, shape: [...]}
+    - {name: x, role: activation, shape: [...]}
+    - {name: y, role: activation, shape: [...]}
+  outputs: [{name: out, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: elementwise, flops_formula: "1 * N", io_formula: "4 * N", activation_formula: "N"}
+  precision: {sensitive: false, bitmatch: true}
+
+op::Abs:
+  description: "一元绝对值 |x| (aten::abs)"
+  category: elementwise
+  trace_refs: [aten::abs]
+  inputs: [{name: x, role: activation, shape: [...]}]
+  outputs: [{name: out, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: elementwise, flops_formula: "1 * N", io_formula: "2 * N", activation_formula: "N"}
+  precision: {sensitive: false, bitmatch: true}
+
+op::Hadamard:
+  description: "fast Walsh-Hadamard 变换 (fast_hadamard_transform, DSA hadamard 投影): 逐行 FHT, n·log2(n) butterfly 加减"
+  category: elementwise
+  subcategory: butterfly_transform
+  trace_refs: [fast_hadamard_transform::fast_hadamard_transform, fast_hadamard_transform:fast_hadamard_transform_cuda::fast_hadamard_transform]
+  inputs: [{name: x, role: activation, shape: [..., n]}]
+  outputs: [{name: out, shape: [..., n]}]
+  bindings: {N: "input[0].size", n: "input[0][-1]"}
+  compute:
+    pattern: butterfly
+    flops_formula: "N * log2(n)"
+    io_formula: "2 * N"
+    activation_formula: "N"
+    # basic/1D.yaml flat 系数 anchor n=128 (flops 1D=7); n=64 行 6 — 偏离
+    # anchor 时校准线修正。
+  precision: {sensitive: false, bitmatch: true, accumulation: fp32}

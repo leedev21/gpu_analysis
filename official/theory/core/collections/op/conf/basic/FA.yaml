@@ -40,13 +40,13 @@ customer::FlashAttnVarlenFunc:
   flops:
     1D: 7
     SFU: 1
-  io: 0
+  io: 1
 customer::FlashAttnVarlenFuncBackward:
   type: customer
   flops:
     1D: 7
     SFU: 1
-  io: 0
+  io: 1
 customer::flash_attn_with_kvcache:
   type: customer
   flops:

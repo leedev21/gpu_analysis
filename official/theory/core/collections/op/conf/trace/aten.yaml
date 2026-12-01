@@ -1,291 +1,834 @@
-# 2D
-aten::matmul:
-  aten::mm
-aten::mm:
+# Trace op → theory basic-op mapping (aten family)
+# Auto-merged from codeenv.yaml — do not duplicate keys across files.
+
+aten::__and__:
+  type: std
+  traced: False
+  call: aten::bitwise_and
+
+aten::_chunk_cat:
+  type: std
+
+aten::_foreach_add_:
+  type: std
+
+aten::_foreach_copy_:
+  type: std
+
+aten::_foreach_mul_:
+  type: std
+  basic: op::Mul
+
+aten::_foreach_norm:
+  type: std
+  basic: op::L2Norm
+
+aten::_fused_adamw_:
+  type: std
+
+aten::_local_scalar_dense:
+  type: framework
+
+aten::_scaled_dot_product_efficient_attention:
+  type: std
+  basic: op::AttnFwd
+  causal: True
+  mapping: {'inputs': [0, 1, 2], 'outputs': [0, 1, 2]}
+
+aten::_scaled_dot_product_efficient_attention_backward:
+  type: std
+  basic: op::AttnBwd
+  causal: True
+  mapping: {'inputs': [0, 1, 2, 3, 5], 'outputs': [0, 1, 2]}
+
+aten::_scaled_dot_product_flash_attention:
+  type: std
+  basic: op::AttnFwd
+  causal: True
+  mapping: {'inputs': [0, 1, 2], 'outputs': [0, 1, 2]}
+
+aten::_scaled_dot_product_flash_attention_backward:
+  type: std
+  basic: op::AttnBwd
+  causal: True
+  mapping: {'inputs': [0, 1, 2, 3, 5], 'outputs': [0, 1, 2]}
+
+aten::_softmax:
+  type: std
+  basic: op::Softmax
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::_softmax_backward_data:
+  type: std
+  basic: op::SoftmaxBwd
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::_to_copy:
+  type: dte
+  basic: op::DTE
+  call: aten::copy_
+  mapping: [0]
+
+aten::abs:
+  type: std
+  basic: op::Abs
+
+aten::add:
+  type: std
+  basic: op::Add
+
+aten::add_:
+  type: std
+  basic: op::Add
+
+aten::addmm:
   type: std
   basic: op::MM
+  mapping: {'inputs': [1, 2], 'outputs': [0]}
+
+aten::all:
+  type: std
+  basic: op::AnyAll
+
+aten::any:
+  type: std
+  basic: op::AnyAll
+
+aten::argmax:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::bitwise_and:
+  type: std
+
+aten::bitwise_not:
+  type: std
+
+aten::bitwise_or_:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
 aten::bmm:
   type: std
   basic: op::MM
 
-# Emb
+aten::cat:
+  basic: op::Cat
+
+aten::ceil:
+  type: std
+  basic: op::Ceil
+
+aten::clamp:
+  basic: op::Clamp
+
+aten::clamp_max_:
+  type: std
+  basic: op::Clamp
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::clamp_min:
+  type: std
+  basic: op::Clamp
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::clone:
+  # mt-47e003261d29 (20261111-opanalyze-e2e2 裁决①): 真 D2D 拷贝语义
+  # 转正 op::Clone (两段式带宽模型, io=2N); 旧链 call→aten::copy_→
+  # op::DTE 仅在未注册 performance class 的兜底路径等价回落。
+  type: dte
+  basic: op::Clone
+
+aten::constant_pad_nd:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::contiguous:
+  type: dte
+  traced: False
+  call: aten::clone
+
+aten::convolution:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::convolution_backward:
+  type: framework
+
+aten::copy_:
+  # mt-47e003261d29: 同 aten::clone 归 op::Clone (D2D 拷贝, 两段式
+  # 带宽模型); dtype 转换场景走 aten::_to_copy (NATIVE_RULES 独立路由)。
+  type: dte
+  basic: op::Clone
+
+aten::cos:
+  type: std
+  basic: op::Cos
+
+aten::cumsum:
+  type: std
+  basic: op::CumSum
+
+aten::div:
+  type: std
+  basic: op::Div
+
+aten::div_:
+  type: std
+  basic: op::Div
+
 aten::embedding:
   type: std
   basic: op::EmbeddingFwd
   mapping: [0, 1]
+
 aten::embedding_dense_backward:
   type: std
   basic: op::EmbeddingBwd
   mapping: [0, 1]
 
-# Attention
-aten::_scaled_dot_product_efficient_attention:
+aten::eq:
   type: std
-  basic: op::AttnFwd
-  mapping:
-    inputs: [0, 1, 2]
-    outputs: [0, 1, 2]
-aten::_scaled_dot_product_efficient_attention_backward:
-  type: std
-  basic: op::AttnBwd
-  mapping:
-    inputs: [0, 1, 2, 3, 5]
-    outputs: [0, 1, 2]
+  basic: op::Compare
 
-# 1D
-aten::add:
+aten::equal:
   type: std
-  basic: op::Add
-aten::add_:
+
+aten::exp:
   type: std
-  basic: op::Add
-aten::mul:
+  basic: op::Exp
+
+aten::exp2:
   type: std
-  basic: op::Mul
-aten::mul_:
+  basic: op::Exp2
+
+aten::fill_:
   type: std
-  basic: op::Mul
-aten::div:
-  type: std
-  basic: op::Div
-aten::div_:
+
+aten::floor_divide:
   type: std
   basic: op::Div
-aten::sub:
+  mapping:
+    inputs: [0]
+    outputs: [0]
+
+aten::gather:
   type: std
-  basic: op::Sub
-aten::sub_:
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::ge:
+  basic: op::Base
+
+aten::gelu:
   type: std
-  basic: op::Sub
-aten::rsub:
+  basic: op::Silu
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::gelu_backward:
   type: std
-  basic: op::Sub
-aten::sum:
+  basic: op::Silu
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+aten::gt:
+  basic: op::Base
+
+aten::index:
+  basic: op::DTE
+
+aten::index_add:
   type: std
-  basic: op::Sum
-  mapping: [0]
-aten::mean:
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::index_put_:
   type: std
-  basic: op::Mean
-  mapping: [0]
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::index_select:
+  basic: op::DTE
+
+aten::is_nonzero:
+  type: framework
+
+aten::isinf:
+  type: std
+
+aten::isnan:
+  type: std
+  call: aten::ne
+
+aten::item:
+  type: framework
+
+aten::le:
+  type: std
+  basic: op::Compare
+
+aten::lerp:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::lerp_:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::linalg_vector_norm:
+  # op-analyze 20261009-resid-h20-2 裁决① (t-a1e0dc9f5852) 语义转正:
+  # fwd 单 pass 归约 op::NormTwo (io=1N, 与旧 op::Sum 借用口径同数值);
+  # bwd 复合结构 op::NormTwoBwd (io=10.8N, autograd 链 ~10.8 全张量
+  # pass 实测锚定 — 旧口径欠估 ~10x)。
+  type: std
+  basic: op::NormTwo
+  direction:
+    bwd: op::NormTwoBwd
+
+aten::log:
+  type: std
+  basic: op::Log
+
+aten::logical_and_:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::logical_not:
+  type: std
+
+aten::logical_or:
+  type: std
+
+aten::lt:
+  basic: op::Base
+
+aten::masked_fill:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::masked_scatter:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::masked_scatter_backward:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::matmul:
+  type: std
+  basic: op::MM
+
 aten::max:
   type: std
   basic: op::Max
   mapping: [0]
-aten::cos:
-  type: std
-  basic: op::Cos
-aten::sin:
-  type: std
-  basic: op::Sin
-aten::exp:
-  type: std
-  basic: op::Exp
-aten::exp2:
-  type: std
-  basic: op::Exp2
-aten::log:
-  type: std
-  basic: op::Log
-aten::pow:
-  type: std
-  basic: op::Pow
-  mapping: [0]
-aten::sqrt:
-  type: std
-  basic: op::Sqrt
-aten::rsqrt:
-  type: std
-  basic: op::Sqrt
-aten::ceil:
-  type: std
-  basic: op::Ceil
-aten::tanh:
-  type: std
-  basic: op::Tanh
-aten::silu:
-  type: std
-  basic: op::Silu
-aten::sigmoid:
-  type: std
-  basic: op::SigmoidFwd
-aten::sigmoid_backward:
-  type: std
-  basic: op::SigmoidBwd
-aten::topk:
-  type: std
-  basic: op::Topk
-  mapping: [0]
-aten::sort:
-  type: std
-  basic: op::Sort
 
-# DTE
-aten::transpose:
-  type: dte
-  basic: op::DTE
-aten::contiguous:
-  type: dte
-  traced: False
-  call: aten::clone
-aten::clone:
-  type: dte
-  call: aten::copy_
-aten::to:
-  type: dte
-  call: aten::_to_copy
-aten::_to_copy:
-  type: dte
-  call: aten::copy_
+aten::mean:
+  type: std
+  basic: op::Mean
   mapping: [0]
-aten::copy_:
-  type: dte
-  basic: op::DTE
-# aten::arange:
-#   type: std
-#   basic: op::DTE
 
-# aten::split
-# aten::scatter
-aten::scatter_:
+aten::min:
   type: std
-# aten::scatter_add
-# aten::scatter_add_
-# aten::gather
-# aten::masked_fill
-# aten::masked_select
-# aten::masked_scatter
-aten::index:
+
+aten::mm:
   type: std
-  call: aten::nonzero
-aten::nonzero:
+  basic: op::MM
+
+aten::mul:
   type: std
-aten::index_select:
+  basic: op::Mul
+
+aten::mul_:
   type: std
-# aten::index_put
-# aten::index_put_
-# aten::index_add
-# aten::repeat_interleave
-aten::stack:
+  basic: op::Mul
+
+aten::ne:
   type: std
-  call: aten::cat
-aten::cat:
+
+aten::neg:
   type: std
-# aten::chunk
-# aten::unbind
-# aten::select_backward
-aten::squeeze:
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::new_full:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::new_ones:
   type: framework
 
 aten::new_zeros:
   type: framework
-aten::new_ones:
-  type: framework
+
+aten::nonzero:
+  type: std
+  basic: op::Nonzero
+
+aten::normal_:
+  basic: op::DTE
+
 aten::ones:
   type: std
   call: aten::fill_
-aten::zeros:
-  type: std
-  call: aten::zero_
-aten::zero_:
-  type: std
-  call: aten::fill_
+
 aten::ones_like:
   type: std
   call: aten::fill_
-aten::fill_:
+
+aten::permute:
+  type: framework
+
+aten::pow:
   type: std
-aten::bitwise_not:
+  basic: op::Pow
+  mapping: [0]
+
+aten::reciprocal:
+  basic: op::Base
+
+aten::record_stream:
+  type: framework
+
+aten::remainder:
   type: std
-aten::__and__:
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::repeat:
   type: std
-  traced: False
-  call: aten::bitwise_and
-aten::bitwise_and:
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::repeat_interleave:
   type: std
-# aten::bitwise_or
-aten::logical_not:
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::resize_:
+  type: framework
+
+aten::roll:
   type: std
-aten::logical_or:
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::rsqrt:
+  type: std
+  basic: op::Sqrt
+
+aten::rsub:
+  type: std
+  basic: op::Sub
+
+aten::scalar_tensor:
+  type: framework
+
+aten::scatter:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::scatter_:
   type: std
 
+aten::scatter_add:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::searchsorted:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::select_backward:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::sigmoid:
+  type: std
+  basic: op::SigmoidFwd
+
+aten::sigmoid_backward:
+  type: std
+  basic: op::SigmoidBwd
 
 aten::sign:
   type: std
-aten::isnan:
+  basic: op::Sign
+
+aten::silu:
   type: std
-  call: aten::ne
-aten::isinf:
-aten::eq:
+  basic: op::Silu
+
+aten::silu_backward:
   type: std
-aten::ne:
+  basic: op::Silu
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+aten::sin:
   type: std
-aten::le:
-  type: std
-aten::ge:
-  type: std
-# aten::neg
-aten::lt:
-  type: std
-aten::abs:
-  type: std
-aten::gt:
-  type: std
+  basic: op::Sin
 
 aten::slice:
   type: framework
-aten::split_with_sizes:
-  type: framework
-aten::unsqueeze:
-  type: framework
-aten::resize_:
-  type: framework
-aten::clamp:
-  type: std
-aten::is_nonzero:
-  type: framework
-aten::item:
-  type: framework
-aten::_local_scalar_dense:
-  type: framework
-aten::permute:
-  type: framework
-aten::record_stream:
-  type: framework
+
 aten::slice_backward:
   type: framework
 
-aten::all:
+aten::softplus:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::softplus_backward:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+aten::sort:
+  type: std
+  basic: op::Sort
+
+aten::split:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::split_with_sizes:
+  basic: op::DTE
+
+aten::split_with_sizes_copy:
   type: std
 
-# aten::maximum
-# aten::minimum
+aten::sqrt:
+  type: std
+  basic: op::Sqrt
 
-# aten::remainder
-aten::cumsum:
-  type: std
-
-aten::any:
-  type: std
-aten::normal_:
-  type: std
-
-aten::linalg_vector_norm:
-  type: std
-
-aten::_foreach_copy_:
-  type: std
-aten::_foreach_norm:
-  type: std
-aten::_foreach_mul_:
-  type: std
-aten::scalar_tensor:
+aten::squeeze:
   type: framework
+
+aten::squeeze_:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::stack:
+  type: std
+  call: aten::cat
+
+aten::sub:
+  type: std
+  basic: op::Sub
+
+aten::sub_:
+  type: std
+  basic: op::Sub
+
+aten::sum:
+  type: std
+  basic: op::Sum
+  mapping: [0]
+
+aten::tanh:
+  type: std
+  basic: op::Tanh
+
+aten::to:
+  type: dte
+  call: aten::_to_copy
+
+aten::topk:
+  type: std
+  basic: op::TopkRadix
+  mapping: [0]
+
+aten::transpose:
+  type: dte
+  basic: op::DTE
+
+aten::unbind:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::uniform_:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+aten::unsqueeze:
+  type: framework
+
+aten::unsqueeze_:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
 aten::where:
   type: std
-aten::min:
+  basic: op::Where
+
+aten::zero_:
   type: std
-aten::equal:
+  call: aten::fill_
+
+aten::zeros:
   type: std
-aten::reciprocal:
+  call: aten::zero_
+
+nn.functional::conv3d:
   type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+nn.functional::dropout:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+nn.functional::embedding:
+  type: std
+  basic: op::EmbeddingFwd
+  mapping: [0, 1]
+
+nn.functional::gelu:
+  type: std
+  basic: op::Silu
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+nn.functional::has_torch_function_variadic:
+  type: framework
+
+nn.functional::linear:
+  type: std
+  basic: op::MM
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+nn.functional::layer_norm:
+  type: std
+  basic: op::LayerNormFwd
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+nn.functional::normalize:
+  type: std
+  basic: op::RMSNormFwd
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+nn.functional::pad:
+  type: std
+  basic: op::DTE
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+nn.functional::sigmoid:
+  type: std
+  basic: op::SigmoidFwd
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+nn.functional::silu:
+  type: std
+  basic: op::Silu
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+nn.functional::softplus:
+  type: std
+  basic: op::Base
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+
+# Remaining aten ops found in CodeEnv2.6 traces
+
+# CodeEnv2.5 aten ops
+aten::_log_softmax:
+  type: std
+  basic: op::Softmax
+  mapping:
+    inputs: [0]
+    outputs: [0]
+
+# Module-path aliases (used by transformer.yaml)
+aten::linear:
+  basic: op::MM
+aten::baddbmm:
+  basic: op::MM
+aten::_log_softmax_backward_data:
+  type: std
+  basic: op::SoftmaxBwd
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::arange:
+  type: framework
+aten::bitwise_or:
+  type: std
+  basic: op::Base
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::full:
+  type: framework
+aten::log1p:
+  type: std
+  basic: op::Log
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::masked_select:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::maximum:
+  type: std
+  basic: op::Base
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::minimum:
+  type: std
+  basic: op::Base
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::mse_loss:
+  type: std
+  basic: op::Base
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::mse_loss_backward:
+  type: std
+  basic: op::Base
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+aten::native_dropout:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::native_group_norm:
+  type: std
+  basic: op::LayerNormFwd
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+aten::native_group_norm_backward:
+  type: std
+  basic: op::LayerNormBwd
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::nll_loss_backward:
+  type: std
+  basic: op::CEScaleGrad
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::nll_loss_forward:
+  type: std
+  basic: op::CE
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::rand:
+  type: framework
+aten::random_:
+  type: framework
+aten::scatter_add_:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs: [0]
+    outputs: [0]
+nn.functional::conv2d:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs: [0]
+    outputs: [0]
+nn.functional::cross_entropy:
+  type: framework
+nn.functional::group_norm:
+  type: std
+  basic: op::LayerNormFwd
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+nn.functional::has_torch_function_unary:
+  type: framework
+nn.functional::mse_loss:
+  type: std
+  basic: op::Base
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::index_put:
+  basic: op::DTE
+
+aten::native_layer_norm:
+  type: std
+  basic: op::LayerNormFwd
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::native_layer_norm_backward:
+  type: std
+  basic: op::LayerNormBwd
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::_scaled_dot_product_cudnn_attention:
+  type: std
+  basic: op::AttnFwd
+  mapping:
+    inputs: [0, 1, 2]
+    outputs: [0]
+aten::logsumexp:
+  type: std
+  basic: op::Sum
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::clamp_:
+  type: std
+  basic: op::Clamp
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::clip:
+  type: std
+  basic: op::Clamp
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::diff:
+  type: std
+  basic: op::Base
+  mapping:
+    inputs: [0]
+    outputs: [0]
+aten::flatten:
+  type: framework
+aten::numpy_T:
+  type: framework
+aten::__or__:
+  type: std
+  basic: op::DTE
+  mapping:
+    inputs: [0]
+    outputs: [0]

@@ -1,0 +1,91 @@
+model_benchmark_reference:
+  H20:
+    flat:
+      embedding_fwd: 0.021
+      embedding_bwd: 3.8
+      post_loss_fwd: 71
+      post_loss_bwd: 130
+      dataloader: 5.0
+      step_end_optimizer: 800.0
+      iter_mbs_itv_ms: 3.5
+    by_axis:
+      attention:
+        cp_1:
+          moe_attention_fwd: 10.53
+          moe_attention_bwd: 20.64
+        cp_4: null
+        cp_8: null
+      attention_core:
+        cp_1:
+          block_fwd: null
+          fa_fwd: null
+          block_bwd: null
+          fa_bwd: null
+      moe_experts:
+        epd_8:
+          moe_experts_fwd: 15.735
+          moe_experts_bwd: 26.715
+        epd_16: null
+        epd_32: null
+      dispatch_combine:
+        ep_8:
+          dispatch_fwd: 10
+          dispatch_bwd: 5.0
+          combine: 5.0
+        ep_1: null
+      task:
+        task_pretrain:
+          step_prefix: 2.0
+  GCU:
+    flat:
+      embedding_fwd: 0.021
+      embedding_bwd: 3.8
+      post_loss_fwd: 32
+      post_loss_bwd: 65
+      dataloader: 5.0
+      step_end_optimizer: 400.0
+      iter_mbs_itv_ms: 3.5
+    by_axis:
+      attention:
+        cp_1:
+          moe_attention_fwd: 6
+          moe_attention_bwd: 12
+        cp_4: null
+        cp_8: null
+      attention_core:
+        cp_1:
+          block_fwd: null
+          fa_fwd: null
+          block_bwd: null
+          fa_bwd: null
+      moe_experts:
+        epd_8:
+          moe_experts_fwd: 7.5
+          moe_experts_bwd: 13
+        epd_16: null
+        epd_32: null
+      dispatch_combine:
+        ep_8:
+          dispatch_fwd: 10
+          dispatch_bwd: 5.0
+          combine: 5.0
+        ep_1: null
+      task:
+        task_pretrain:
+          step_prefix: 2.0
+reference:
+  H20-141_1x8_CodeEnv2.6_DeepSeek-V4-Flash_pretrain_T1P1C1E8_4KMB1GB16_BF16L4E64_perf:
+    description: DSv4 L4E64 truncated, 4K, MBS=1, GBS=16, CP=1, EP=8, bf16; FUSION=True,
+      GROUPED_GEMM=True, CUDA_GRAPH=False; torch 2.11.0+cu130, TE 2.17.0, 107 H20-141GB
+      (2026-08-26)
+    clipped: null
+    full_layer:
+      iteration-time: 1.2261
+      MFU%: 70.64
+      tflops_per_sec_per_device: 104.55
+      tokens_per_sec_per_device: 6681.2
+      moe_layer_fwd: 26.545
+      moe_layer_bwd: 47.355
+      embedding_bwd: 48.51
+model_benchmark_reference_note: 'refreshed 2026-09-16 (5th) from deepseek-v4-flash2.yaml:
+  GCU attention 6/12'

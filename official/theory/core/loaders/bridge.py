@@ -25,7 +25,7 @@ class LoaderBase(object):
             config_dict = read_yaml_by_omegaconf(file)
             if check:
                 for k, data in config_dict.items():
-                    print(k, data)
+                    pass
             return config_dict
         print('load yaml failed:', path, name)
         return None

@@ -1,7 +1,182 @@
+# Trace op → theory basic-op mapping (framework family)
+# Auto-merged from codeenv.yaml — do not duplicate keys across files.
+
+apex:amp_C::multi_tensor_l2norm:
+  type: std
+  basic: op::RMSNormFwd
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+apex:amp_C::multi_tensor_scale:
+  type: std
+  basic: op::Scale
+  mapping:
+    inputs: [0]
+    outputs: [0]
+
+# apex wgrad GEMM: A[M,K] × B[M,N] → C[N,K] (weight gradient accumulation)
+# Moved to te.yaml with op::MM mapping
+# g1-q4-supply (mt-ce02ee492e23): hadamard FHT n·log2(n) flops (原 DTE
+# 零 flops 占位) — 三种模块名拼写同 kernel 统一 op::Hadamard。
+fast_hadamard_transform::fast_hadamard_transform:
+  type: std
+  basic: op::Hadamard
+  mapping: {'inputs': [0], 'outputs': [0]}
+fast_hadamard_transform::fast_hadamard_transform_gcu:
+  type: std
+  basic: op::Hadamard
+  mapping: {'inputs': [0], 'outputs': [0]}
+fast_hadamard_transform::fast_hadamard_transform_cuda:
+  type: std
+  basic: op::Hadamard
+  mapping: {'inputs': [0], 'outputs': [0]}
+fast_hadamard_transform:fast_hadamard_transform_cuda::fast_hadamard_transform:
+  type: std
+  basic: op::Hadamard
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+# DeepEP: hybrid_ep_cpp (dispatch/combine with permute)
+hybrid_ep_cpp::dispatch_with_permute:
+  type: std
+  basic: op::DeepEPDispatch
+  mapping:
+    inputs: [0]
+    outputs: [0]
+hybrid_ep_cpp::combine_with_unpermute:
+  type: std
+  basic: op::DeepEPCombine
+  mapping:
+    inputs: [0]
+    outputs: [0]
+hybrid_ep_cpp::dispatch:
+  type: std
+  basic: op::DeepEPDispatch
+  mapping:
+    inputs: [0]
+    outputs: [0]
+hybrid_ep_cpp::combine:
+  type: std
+  basic: op::DeepEPCombine
+  mapping:
+    inputs: [0]
+    outputs: [0]
+
+# DeepEP: deep_ep_cpp (low-latency dispatch/combine)
+deep_ep_cpp::low_latency_dispatch:
+  type: std
+  basic: op::DeepEPDispatch
+  mapping:
+    inputs: [0]
+    outputs: [0]
+deep_ep_cpp::low_latency_combine:
+  type: std
+  basic: op::DeepEPCombine
+  mapping:
+    inputs: [0]
+    outputs: [0]
+deep_ep_cpp::dispatch:
+  type: std
+  basic: op::DeepEPDispatch
+  mapping:
+    inputs: [0]
+    outputs: [0]
+deep_ep_cpp::combine:
+  type: std
+  basic: op::DeepEPCombine
+  mapping:
+    inputs: [0]
+    outputs: [0]
+
+# DeepGEMM: mxfp8 GEMM / grouped GEMM
+deep_gemm::gemm_fp8_fp8_bf16_nt:
+  type: std
+  basic: op::MM
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+deep_gemm::m_grouped_gemm_fp8_fp8_bf16_nt_contiguous:
+  type: std
+  basic: op::GroupMM
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+deep_gemm::m_grouped_gemm_fp8_fp8_bf16_nt_masked:
+  type: std
+  basic: op::GroupMM
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+deep_gemm::wgrad_gemm_fp8_fp8_fp32_nt:
+  type: std
+  basic: op::MM
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+deep_gemm::k_grouped_wgrad_gemm_fp8_fp8_fp32_nt:
+  type: std
+  basic: op::GroupMM
+  mapping:
+    inputs: [0, 1]
+    outputs: [0]
+
 profiler::_record_function_enter_new:
   type: framework
 
 profiler::_record_function_exit:
   type: framework
 
-# fsdp::split_with_sizes_copy:
+# Module-path framework ops (used by transformer.yaml)
+kernel::broadcast:
+  type: framework
+kernel::contiguous:
+  type: framework
+kernel::repeat:
+  type: framework
+aten::reshape:
+  type: framework
+aten::transpose:
+  type: framework
+aten::permute:
+  type: framework
+aten::squeeze:
+  type: framework
+aten::unsqueeze:
+  type: framework
+aten::expand:
+  type: framework
+aten::view_as:
+  type: framework
+aten::detach:
+  type: framework
+aten::to:
+  basic: op::DTE
+
+# 广播逐元素 add/mul (mt-ff52cb0564c4): backfill 侧检测到广播 shape
+# (对称同形拆分失败 + 逐位 max 有效) 时路由到此, 走 op::AddBcast
+# (io_pattern broadcast 0.4); 对称非广播行仍走 aten::add (contiguous)。
+customer::add_bcast:
+  type: std
+  basic: op::AddBcast
+
+# 标量 add (mt-ff52cb0564c4): add.Scalar 变体 (other=数值) — 读 N + 写 N
+# io=2 (双张量 io=3 口径虚高); backfill add 族标量行路由至此。
+customer::add_scalar:
+  type: std
+  basic: op::AddScalar
+
+# ── g1-q4-supply (b) 类 (mt-ce02ee492e23): FSDP2 flat 参数分片/聚合
+# 拷贝 (纯数据搬运, io=2·N 口径同 op::Cat; 多 shard 张量 raw 求和自洽) ──
+
+fsdp::split_with_sizes_copy:
+  type: std
+  basic: op::Cat
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+fsdp::chunk_cat:
+  type: std
+  basic: op::Cat
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+fsdp::all_gather_copy_in:
+  type: std
+  basic: op::Cat
+  mapping: {'inputs': [0], 'outputs': [0]}

@@ -1,0 +1,166 @@
+# CodeEnv2.5/2.6 model architecture configs.
+# Referenced by run configs via `model: <name>`.
+
+# DeepSeek-V4-Flash (CodeEnv2.6)
+# MLA + DSA/HCA/Window hybrid attention, MoE 256 experts
+deepseek_v4_flash:
+  name: DeepSeek_V4_Flash
+  size: 671B
+  num_layers: 61
+  hidden_size: 7168
+  num_attention_heads: 128
+  num_hidden_dim: 128
+  kv_lora_rank: 512
+  q_lora_rank: 1536
+  qk_nope_head_dim: 128
+  qk_rope_head_dim: 64
+  ffn_hidden_size: 18432
+  n_shared_experts: 1
+  n_routed_experts: 256
+  moe_intermediate_size: 2048
+  moe_router_topk: 8
+  n_expert_groups: 8
+  n_limited_groups: 4
+  swiglu: true
+  moe_layer_freq: 1
+  first_k_dense_replace: 3
+  vocab_size: 129280
+  attention_type: mla
+  experimental_attention_variant: dsv4_hybrid
+  position_embedding_type: rope
+  normalization: RMSNorm
+  score_func: sigmoid
+  routed_scaling_factor: 2.5
+
+# Qwen3.5-35B (CodeEnv2.6) — CodeEnv 工作负载模型, 非真实 Qwen 模型。
+# Phase0 改名 (ms-e5d76e48, mt-5667154dab74, 2026-11-13): 原键 `qwen3_5_35b` 与
+# conf/qwen3_5_35b.yaml (真实 Qwen3.6-35B-A3B, 40L H16 E256) 同名异参 — 消除双源改
+# 名 codeenv_*。引用面检索 (theory run/scripts/tests + factory/launcher/agent/tops/
+# training/torchtrace/remote_exec): 无 bundle 键消费方; run conf `model: qwen3_5_35b`
+# 字符串引用经 ModelObject 文件查找解析到 conf/qwen3_5_35b.yaml, 不触本 bundle。
+# 真实模型 mission 口径权威件: conf/qwen3_6_35b.yaml。
+# Hybrid GDN + FA, GQA 32:2, D=256, partial rotary
+codeenv_qwen3_5_35b:
+  name: Qwen3_5_35B_CodeEnv
+  size: 35B
+  num_layers: 48
+  hidden_size: 2048
+  num_attention_heads: 32
+  num_query_groups: 2
+  kv_channels: 256
+  ffn_hidden_size: 6144
+  n_routed_experts: 128
+  moe_intermediate_size: 768
+  moe_router_topk: 8
+  n_expert_groups: 8
+  swiglu: true
+  moe_layer_freq: 1
+  first_k_dense_replace: 0
+  vocab_size: 248320
+  attention_type: multihead
+  experimental_attention_variant: gated_delta_net
+  position_embedding_type: rope
+  rotary_percent: 0.25
+  rotary_base: 1000000
+  normalization: RMSNorm
+
+# Qwen3-235B-A22B (CodeEnv2.5)
+qwen3_235b:
+  name: Qwen3_235B_A22B
+  size: 235B
+  num_layers: 94
+  hidden_size: 4096
+  num_attention_heads: 64
+  num_query_groups: 4
+  kv_channels: 128
+  ffn_hidden_size: 12288
+  n_routed_experts: 128
+  moe_intermediate_size: 1536
+  moe_router_topk: 8
+  n_expert_groups: 8
+  swiglu: true
+  moe_layer_freq: 1
+  first_k_dense_replace: 0
+  vocab_size: 152064
+  attention_type: multihead
+  position_embedding_type: rope
+  rotary_percent: 1.0
+  rotary_base: 1000000
+  normalization: RMSNorm
+
+# DeepSeek-V3 (CodeEnv2.5)
+# MLA attention, MoE 256 experts
+deepseek_v3:
+  name: DeepSeek_V3
+  size: 671B
+  num_layers: 61
+  hidden_size: 7168
+  num_attention_heads: 128
+  num_hidden_dim: 128
+  kv_lora_rank: 512
+  q_lora_rank: 1536
+  qk_nope_head_dim: 128
+  qk_rope_head_dim: 64
+  ffn_hidden_size: 18432
+  n_shared_experts: 1
+  n_routed_experts: 256
+  moe_intermediate_size: 2048
+  moe_router_topk: 8
+  n_expert_groups: 8
+  n_limited_groups: 4
+  swiglu: true
+  moe_layer_freq: 1
+  first_k_dense_replace: 3
+  vocab_size: 129280
+  attention_type: mla
+  position_embedding_type: rope
+  normalization: RMSNorm
+  score_func: sigmoid
+  routed_scaling_factor: 2.5
+
+# HunyuanImage3 (CodeEnv2.5)
+hunyuan_image3:
+  name: HunyuanImage3
+  size: 13B
+  num_layers: 40
+  hidden_size: 4096
+  num_attention_heads: 32
+  num_query_groups: 8
+  kv_channels: 128
+  ffn_hidden_size: 12288
+  n_shared_experts: 1
+  n_routed_experts: 64
+  moe_intermediate_size: 3072
+  moe_router_topk: 8
+  swiglu: true
+  moe_layer_freq: 1
+  first_k_dense_replace: 0
+  vocab_size: 128000
+  attention_type: multihead
+  position_embedding_type: rope
+  rotary_percent: 1.0
+  rotary_base: 1000000
+  normalization: RMSNorm
+
+# Hunyuan3-30B (CodeEnv2.5)
+hunyuan3_30b:
+  name: Hunyuan3_30B
+  size: 30B
+  num_layers: 48
+  hidden_size: 2048
+  num_attention_heads: 32
+  num_query_groups: 4
+  kv_channels: 128
+  ffn_hidden_size: 6144
+  n_routed_experts: 128
+  moe_intermediate_size: 768
+  moe_router_topk: 8
+  swiglu: true
+  moe_layer_freq: 1
+  first_k_dense_replace: 0
+  vocab_size: 128000
+  attention_type: multihead
+  position_embedding_type: rope
+  rotary_percent: 1.0
+  rotary_base: 1000000
+  normalization: RMSNorm

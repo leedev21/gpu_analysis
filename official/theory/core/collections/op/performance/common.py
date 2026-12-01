@@ -78,6 +78,18 @@ class Op(OpBase):
         }
         if data['b'] != -1:
             res['B'] = data['b']
+        # Propagate io_pattern from op config (e.g. 'strided' for Rope)
+        if self.r and 'io_pattern' in self.r:
+            res['io_pattern'] = self.r['io_pattern']
+        # mt-8dc1328a4010: compute_pattern 同样透传 (op::IdxAtomicPut
+        # atomic_add — flops 延迟项 per-hw 折算因子通道, gemm GroupMM 先例)
+        if self.r and 'compute_pattern' in self.r:
+            res['compute_pattern'] = self.r['compute_pattern']
+        # L2 分段带 opt-in (mt-e0b09ed7a8cf): 调用方经 run_op(...,
+        # l2_resident=True) 显式声明测量循环同缓冲驻留 (add 族对称路径
+        # 实证) — compute_L3_BW 按 L2 有效带宽缩放 io 项。
+        if kwargs.get('l2_resident'):
+            res['io_pattern'] = 'l2_resident'
         return res
 
     def get_flops(self, shape, r=1):
@@ -93,8 +105,19 @@ class Op(OpBase):
 
     @staticmethod
     def get_io(shape_in, shape_out, r=1):
+        """Compute IO element count for 1D ops.
+
+        For multi-input ops (len(shape_in) > 1): sum all input elements + output elements.
+        The coefficient `r` represents read+write multiplier (e.g. io=3 → 2 reads + 1 write).
+
+        For single-input ops: io = r * input_elements.
+        The coefficient `r` already accounts for both input read and output write
+        (e.g. aten::add has io=3: 2 input reads + 1 output write = 3× input size,
+         assuming input and output are same size).
+        """
         io = 0
         if len(shape_in) > 1:
+            # Multi-input: sum all inputs + output (r not used — io counts raw elements)
             for _t in shape_in:
                 tmp = 1
                 for a in _t:
@@ -105,6 +128,8 @@ class Op(OpBase):
                 tmp *= a
             io += tmp
         else:
+            # Single-input: r * input_elements
+            # r encodes total IO operations per element (read inputs + write output)
             for _t in shape_in:
                 tmp = r
                 for a in _t:

@@ -1,0 +1,238 @@
+# sglang 推理 trace kernel → theory basic op 映射 (ms-e5d76e48 Phase1a, 卡1 mt-5667154dab74)。
+# 回灌源 (单源化前置): factory scripts/q36_op_module_align.py:586-625 ESTIMATORS
+#   (+ SMALL_OPS / GCU_FLA_KERNEL_MAP, 2026-11-12 版) — q36 sglang H20/GCU 对齐
+#   逐 entry 估计器的 kernel→theory op 语义, 迁 theory 侧作单一真源;
+#   卡3/4 (Phase3) 对齐脚本切换为消费本件后, 脚本侧估计器退役。
+# 语义锚: op 语义公式已在 theory (W2a/C9 回灌, gdn.py + conf/basic/1D.yaml);
+#   MoE b3n2 曲线锚 C2 定稿 (theory@90a6141, grouped_gemm_fp8_b3n2 io_face/tf_face);
+#   w2 权重布局 [E,N2,MF] 字节修正 mt-2fcd80c9eeec。
+# aten:: 域键 (mm/embedding 等) 由既有 aten.yaml 承载, 不在本件重复;
+#   callsite 级分叉注记见文件尾 (aten::index_put_ 等, 卡2/3 单源化范围)。
+# mapping (inputs/outputs) 为对拍期最小语义键; 对齐脚本切换消费本件时 (卡3) 按
+#   trace 实签名精调。
+
+# ── A 类: 单 kernel → 单 basic op (ESTIMATORS run_op 直映射) ──
+sgl_kernel::gemma_rmsnorm:
+  type: std
+  basic: op::RMSNormFwd
+sgl_kernel::gemma_fused_add_rmsnorm:
+  type: std
+  basic: op::RMSNormFwd
+  '# note': B类 add+rmsnorm 融合 — io=2N读+N写+N权 (est_gemma_fused_add_rmsnorm);
+    vllm.yaml _C::fused_add_rms_norm 同款映射
+sglang_fla::l2norm_fwd:
+  type: std
+  basic: op::NormTwo
+  '# note': ESTIMATORS 口径 op::NormTwo (L2 per-head 归一); triton.yaml
+    triton::l2norm_fwd_kernel→op::RMSNormFwd 为旧宽松口径, 分叉注记
+sglang_fla::fused_gdn_gating:
+  type: std
+  basic: op::GDNComputeGBeta
+sglang_fla::chunk_gated_delta_rule_fwd_h:
+  type: std
+  basic: op::ChunkGatedDeltaFwd
+  '# note': C9 审计后公式已回灌 theory (gdn.py ChunkGatedDeltaFwdOp, W2a);
+    h0 增量态 fp32 cache 读项 (T_eff 增量口径)
+sglang_fla::chunk_local_cumsum_scalar:
+  type: std
+  basic: op::ChunkCumsum
+  '# note': chunk-local cumsum 语义正名; est 侧 h20 近似 op::CumSum [numel]
+    (池视图平铺) 保留在对拍注记, 单源化后统一 ChunkCumsum
+sglang_fla::chunk_fwd_o:
+  type: std
+  basic: op::GDN_ChunkO
+sglang_fla::chunk_gated_delta_rule_fwd_intra:
+  type: std
+  basic: op::ChunkKktSolve
+  '# note': C9 语义修正 — "fwd_intra" entry 内核实证为 kkt_solve+fill (非 intra
+    attention, fla0.2.2 intra 在 chunk_fwd_kernel_o 内)
+sglang::moe_fused_gate:
+  type: std
+  basic: op::TopkSoftmax
+  '# note': C5 — fused router 族 (bucket-parallel 扫描口径; TopkRadix 为 aten::topk
+    sync-bound 族, 不混)
+sglang::store_cache:
+  type: std
+  basic: op::KVCacheWrite
+  mapping: {'inputs': [0], 'outputs': []}
+sgl_kernel::fwd:
+  type: std
+  basic: op::AttnFwd
+  '# note': L3 全注意力层 paged attn; Q[B,S_q,NH,D], K/V[B,S_kv,NH_kv,D];
+    decode 形状 s_kv=kv_cache+1 (Phase1b 补 decode 变体)
+q36k::kkt:
+  type: std
+  basic: op::ChunkKktSolve
+  '# note': GCU fla kkt_solve 合成条目 (GCU_FLA_KERNEL_MAP); T 维 t_fla 增量
+    缩放口径 (C11a-W, kkt 为 chunk-local 只处理新 token 块)
+sglang_fla::fused_recurrent_gated_delta_rule_packed_decode:
+  type: std
+  basic: op::GDN_RecurrentFwd
+  '# note': W2a 新建语义 op, packed_decode flavor (decode 腿, B=packed seq 数,
+    每 seq T=1; fp32 state io 主导); wrapper eager flavor 专用
+    op::GDN_RecurrentFwdEager (triton.yaml), 禁跨 flavor 互代 (device.yaml C11a-W)
+q36k::recurrent:
+  type: std
+  basic: op::GDN_RecurrentFwd
+sgl_kernel::causal_conv1d_fwd:
+  type: std
+  basic: op::Conv1D
+  '# note': fla causal conv conv4 (W=4, silu 含), v3 已重锚
+q36k::conv1d:
+  type: std
+  basic: op::Conv1D
+sglang_fla::recompute_w_u_fwd:
+  type: std
+  basic: op::RecomputeWU
+  '# note': A@(βk)/A@(βv); T 维 t_fla 增量缩放 (C9/C11a-W — 池视图全量口径
+    物理不可能, 双端统一增量)
+q36k::transpose:
+  type: std
+  basic: op::DTE
+  '# note': GCU conv1d 前置 fallback transpose (W2a 消除目标), DTE r/w 口径
+q36seg::fla::qkvzba_split:
+  type: std
+  basic: op::DTE
+  '# note': B3 split+cat — qkvz(8192)+ba(64), DTE io=2N (r+w)
+sgl_kernel::topk_softmax:
+  type: std
+  basic: op::TopkSoftmax
+sgl_kernel::mrotary_embedding:
+  type: std
+  basic: op::Rope
+sgl_kernel::moe_align_block_size:
+  type: std
+  basic: op::DTE
+  '# note': SMALL_OPS 现口径 (对齐/散布 io 主导); P5 升级 Quant 族在卡2 (Phase1c,
+    需先建 Quant basic op — theory 现无 op::Quant, Quant.yaml 为 benchmark case 件);
+    禁 AttnFwd dummy placeholder (P5 教训, vllm.yaml:40-60)
+
+# ── B 类: 融合/复合 kernel → 最邻近 basic + Δio 记账注 (组合 op 建模在卡2 Phase1b) ──
+sglang_fla::rms_norm_gated:
+  type: std
+  basic: op::RMSNormFwd
+  '# note': B类 rmsnorm(x)·sigmoid(z) 门控 — io=4N+N权, flops 1D≈9N+SFU N
+    (est_rms_norm_gated); rmsnorm+sigmoid 组合 op 建模在卡2
+sglang_fla::layernorm_fn:
+  type: std
+  basic: op::RMSNormFwd
+  '# note': 同 rms_norm_gated (调用壳别名, ESTIMATORS 同 estimator)
+q36seg::fla::rmsnorm_gated:
+  type: std
+  basic: op::RMSNormFwd
+  '# note': 同 rms_norm_gated (q36 seg 通道名)
+sglang::_run_activation_inplace:
+  type: std
+  basic: op::Silu
+  '# note': B类 silu_and_mul — in [M,2MF]→out [M,MF], io=2MF读+MF写 (est_silu_mul)
+sgl_kernel::silu_and_mul:
+  type: std
+  basic: op::Silu
+  '# note': B类 silu_and_mul — 'out [M,MF], in [M,2MF]' 序 (输出在前, est_silu_mul_sgl)
+
+# ── fused MoE (C2 锚: grouped_gemm_fp8_b3n2, theory@90a6141) ──
+sglang::outplace_fused_experts:
+  type: std
+  basic: op::FusedMoEGemm
+  '# note': A类 fused MoE 合并 kernel (h20) — w13 GroupMM + silu_mul + w2 GroupMM
+    (E_act 激活专家口径; C2 w2 布局 [E,N2,MF] 字节修正 mt-2fcd80c9eeec);
+    ms-e5d76e48 Phase2 — 语义类 op::FusedMoEGemm (b3n2 per-expert-M 曲线,
+    flat 5 元素 [m_tok, MRT, K, MF, E_local]); trace 张量串 shape 委托
+    op::GroupMM 兼容路径。GCU 侧 wrapper 仅 permute/散布, grouped GEMM 在
+    fused_moe_kernel 条目
+sgl_kernel::fused_moe_kernel:
+  type: std
+  basic: op::FusedMoEGemm
+  '# note': GCU 分腿 — 单次 grouped GEMM [M,topk,N]×[M,K]×[E,N,K] (w13/w2 各一次,
+    C2 分腿口径 — 旧双腿合并公式重复计权重+w2 n//2 误折已修);
+    ms-e5d76e48 Phase2 — 与合并 flavor 共用 op::FusedMoEGemm (权重字节面
+    逐字节一致, 中间激活差 <0.1% w_el 主导下)
+sgl_kernel::moe_sum_reduce:
+  type: std
+  basic: op::Sum
+  '# note': B类 topk-sum — in [M,topk,N]→out [M,N], io=topk·MN 读+MN 写
+sgl_kernel::moe_sum_pad:
+  type: std
+  basic: op::Sum
+  '# note': B类 topk-sum — 'out [M,N], in [M,topk,N]' 序 (输出在前)
+q36seg::fla::qk_rmsnorm_rope:
+  type: std
+  basic: op::Rope
+  '# note': B类 q/k [t,32,128] rmsnorm+rope 融合 (Δio 记账 2·2·t·4096 el,
+    flops 1D 14el+SFU el, est_qk_rmsnorm_rope); RMSNorm+Rope 组合 op 建模在卡2
+q36seg::fla::sigmoid_mul:
+  type: std
+  basic: op::Mul
+  '# note': B类 sigmoid 门控乘 [t,4096] (io 2el, flops 1D 4el+SFU el);
+    sigmoid+mul 组合 op 建模在卡2
+
+# ── SMALL_OPS 原生 kernel 名 (q36 sglang trace 出现的 aten/模板 kernel, 键=trace 截断名) ──
+'void moe_sum_reduce_kernel<c10::BFloat16, 8>(c10::BFloat16 const*, c10::BFloat16*, long, long, long, long, long, at::OpM':
+  type: std
+  basic: op::Sum
+  '# note': moe_sum_reduce 原生 kernel (同 moe_sum_reduce B类 topk-sum)
+'void op::fused_add_rms_norm_nd_kernel_fi<__bf16, __b':
+  type: std
+  basic: op::RMSNormFwd
+  '# note': fused_add_rms_norm 原生 kernel (同 gemma_fused_add_rmsnorm B类)
+'void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<float>, std::array<char*, 1ul> >(int, at::nati':
+  type: std
+  basic: op::DTE
+'void at::native::(anonymous namespace)::indexSelectSmallIndex<c10::BFloat16, long, unsigned int, 2, 2, -2>(at::cuda::det':
+  type: std
+  basic: op::EmbeddingFwd
+'void (anonymous namespace)::elementwise_kernel':
+  type: std
+  basic: op::DTE
+q36k::fill:
+  type: std
+  basic: op::DTE
+
+# ── GCU fla raw kernel 名 (GCU_FLA_KERNEL_MAP 合成层: raw kernel→q36k/sglang_fla
+#    合成条目→basic; 本段为合成映射的扁平化, gdn_extend 段 kernel 展开) ──
+chunk_gated_delta_rule_fwd_kkt_solve:
+  type: std
+  basic: op::ChunkKktSolve
+  '# note': GCU kkt — kernel 真实 H=32 (grid NT·B·H), k 走 Hg=16 GVA 共享读
+    (C11c r6 ② 修正, provisional)
+chunk_gated_delta_rule_fwd_kernel_h:
+  type: std
+  basic: op::ChunkGatedDeltaFwd
+chunk_local_cumsum_scalar:
+  type: std
+  basic: op::ChunkCumsum
+l2norm_fwd_kernel:
+  type: std
+  basic: op::NormTwo
+recompute_w_u_fwd_kernel:
+  type: std
+  basic: op::RecomputeWU
+chunk_fwd_kernel_o:
+  type: std
+  basic: op::GDN_ChunkO
+fill:
+  type: std
+  basic: op::DTE
+fused_recurrent_gated_delta_rule_packed_decode:
+  type: std
+  basic: op::GDN_RecurrentFwd
+_fused_qkvzba_causal_conv1d_update:
+  type: std
+  basic: op::Conv1D
+vllm_causal_conv1d_fwd_kernel:
+  type: std
+  basic: op::Conv1D
+_causal_conv1d_fwd:
+  type: std
+  basic: op::Conv1D
+transpose_kernel:
+  type: std
+  basic: op::DTE
+
+# ── callsite 级语义分叉注记 (不在本件覆盖, 卡2/3 单源化范围) ──
+# aten::index_put_: ESTIMATORS est_index_put 在 q36 ctx 映 op::KVCacheWrite
+#   (kv cache 散布写 fallback); aten.yaml 全局条目为 op::DTE — 全局键覆盖会破坏
+#   非 q36 消费者, 需 callsite 级机制承载, 留对齐脚本持有至卡3。
+# aten 小元素 op (add/sub/mul/exp/where/sum/le 等): aten.yaml 已覆盖, 语义与
+#   SMALL_OPS 一致或更准 (log1p→Log, sigmoid→SigmoidFwd, gather 族→DTE vs
+#   Gather 口径差) — 对拍报告逐项标注。

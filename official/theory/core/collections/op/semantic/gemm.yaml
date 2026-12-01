@@ -1,0 +1,193 @@
+# GEMM family semantic analysis
+# 1:1 mapping with basic/2D.yaml (op::MM, op::GroupMM)
+
+op::MM:
+  description: "Matrix multiplication: C[M,N] = A[M,K] × B[K,N]"
+  category: gemm
+  formula: "C[m,n] = Σ_{k=0}^{K-1} A[m,k] × B[k,n]"
+
+  inputs:
+    - {name: A, shape: [M, K], dtype: bf16}
+    - {name: B, shape: [K, N], dtype: bf16}
+  outputs:
+    - {name: C, shape: [M, N], dtype: bf16}
+
+  flops_analysis:
+    derivation: "2×M×K×N (MAC=2 ops, K 次累加)"
+    result: "2×4096×512×32768 = 137.4G"
+
+  io_analysis:
+    derivation: "read A + read B + write C"
+    read: {A: "M×K", B: "K×N"}
+    write: {C: "M×N"}
+    total_elements: "M×K + K×N + M×N"
+
+  bound_analysis:
+    type: compute
+    flops_per_byte: "≈ 2K (K≫1 时)"
+    threshold: "~100"
+    explanation: "flops/byte ≈ 2K, compute bound"
+
+  latency_estimate:
+    method: compute_bound
+    formula: "flops / peak_flops / efficiency"
+    hw_estimates:
+      H20SXM:
+        estimated: 959.4
+        measured_ref:
+          shape: [4096, 2048, 248320]      # qwen3.5-35b vlsft LM head GEMM (dolphin post_loss fwd)
+          measured_us: 28745.6
+          theory_calibrated_us: 28745.57   # gap <0.01%
+          theory_upper_bound_us: 29022.05  # gap +0.96%
+        status: "✓ aligned (校准曲线 28745.57 vs 实测 28745.6)"
+        params: {peak: "148 TFLOPS", efficiency: "0.97 (upper-bound, device.yaml per-HW 覆盖=校准曲线 max; 大 GEMM 实测 97.9%)"}
+
+  basic_ref: "op::MM"
+  # aten::addmm / aten::baddbmm = GEMM + broadcast bias add (beta*input + alpha*A@B);
+  # bias add (M*N adds) is dominated by the 2*M*K*N MACs, folded into op::MM.
+  # Trace mapping picks the GEMM operand pair (mat1/mat2), bias (self) excluded.
+  # te::generic_gemm = TE cublas GEMM with per-operand transpose flags (operand
+  # order/transpose semantics: performance/gemm.py TeGenericGemm).
+  trace_refs: ["aten::mm", "aten::matmul", "aten::bmm", "aten::linear", "aten::addmm", "aten::baddbmm", "te::generic_gemm"]
+  basic_config:
+    type: "std,2D"
+    schema:
+      - "A:<MxK>, B:<KxN> -> <MxN>"
+      - "A:<MxK>, B:<NxK> -> <MxN>"
+      - "A:<KxM>, B:<KxN> -> <MxN>"
+      - "A:<KxM>, B:<NxK> -> <MxN>"
+    flops: 2
+    io: 3
+    2D: true
+
+  precision:
+    sensitive: true
+    ulp: {fp16: 2, bf16: 2, fp8: 4, fp32: 0}
+    accumulation: fp32
+    risk_ops: [matmul_accumulation]
+
+op::LayerNormLinearFwd:
+  description: "TE fused LayerNorm + Linear forward: y = LayerNorm(x) @ W^T + b (moe_attention GDN/FA input_proj)"
+  category: gemm
+  subcategory: fused_norm_gemm
+  formula: "y[n,o] = Σ_h LayerNorm(x)[n,h] × W[o,h] + b[o]"
+
+  inputs:
+    - {name: x, role: activation, shape: [N, H], dtype: bf16}
+    - {name: weight, role: weight, shape: [O, H], dtype: bf16}
+    - {name: bias, role: weight, shape: [O], dtype: bf16}
+  outputs:
+    - {name: y, shape: [N, O], dtype: bf16}
+
+  bindings:
+    N: "input[0][-2]"
+    H: "input[0][-1]"
+    O: "output[0][-1]"   # trace 只暴露 x (weight 为模块内部状态) → O 取输出末维
+
+  compute:
+    pattern: fused_norm_gemm
+    flops_formula: {2D: "2 * N * H * O", 1D: "8 * N * H", SFU: "1 * N * H"}
+    flops_structure:
+      2D: ["GEMM y = x_ln @ W^T + b: 2·N·H·O (dominant)"]
+      1D: ["LN mean/var/normalize/affine: 8·N·H"]
+      SFU: ["rsqrt(σ²): N·H"]
+    io_formula: "N*H + H*O + O + N*O"
+    params_formula: "H*O + O"
+    activation_formula: "N*O"
+    fwd_bwd_scale: 3
+    total_flops_hint: "≈ 207.3 GFLOPs @ N=4096, H=2048, O=12352 (GDN input_proj)"
+
+  bound_analysis:
+    type: compute
+    flops_per_byte: "≈ 2·H·O·N / (N·H + H·O + N·O) ≈ 2.4K"
+    explanation: "GEMM 主导; LN 部分 <0.1% flops"
+
+  latency_estimate:
+    method: compute_bound
+    formula: "flops / peak_flops / efficiency"
+    hw_estimates:
+      H20SXM:
+        estimated: 1447
+        measured_ref:
+          shape: [4096, 2048, 12352]      # dolphin moe_attention GDN input_proj fwd (qwen35-35b L4E128)
+          measured_us: 1500.39
+          theory_upper_bound_us: 1447     # ratio 0.96 (2D eff 0.97 × 148 TFLOPS)
+        status: "✓ aligned (ratio 0.96, 修复前 17.73µs — 85x 低估, 缺 GEMM 建模)"
+        fa_variant_ref:                   # moe_attention FA input_proj fwd, O=9216 (2026-09-02, t-f33d5c85625f)
+          shape: [4096, 2048, 9216]
+          theory_upper_bound_us: 1082.42  # 154.7 GFLOP @ 143.6 TFLOPS
+          measured_us: 1130.78            # FA 变体簇 p50 (timeline 双峰 3:1 GDN:FA, 混合 p50 1500.39 为 GDN 主簇)
+          ratio: 0.96
+          status: "✓ aligned; 实测归属修正: 混合总体 p50 会把 GDN (O=12352) 时长赋给 FA 行"
+
+  basic_ref: "op::LayerNormLinearFwd"
+  trace_refs: ["te::layernorm_linear_fwd"]
+  basic_config:
+    type: "std"
+    schema:
+      - "x:<NxH>, weight:<HxO>, bias:<O> -> <NxO>"
+    flops: {1D: 8, SFU: 1}   # x-only fallback (LN-only); full model 见 performance/gemm.py TeLayerNormLinearFwd
+    io: 3
+  trace_config:
+    mapping: {inputs: [0], outputs: [0]}   # O 从输出末维解析
+
+  precision:
+    sensitive: true
+    ulp: {fp16: 2, bf16: 2, fp8: 4, fp32: 0}
+    accumulation: fp32
+    risk_ops: [matmul_accumulation, mean, rsqrt]
+
+op::GroupMM:
+  description: "Grouped GEMM for MoE: C[E,M,N] = A[E,M,K] × B[E,K,N]"
+  category: gemm
+  formula: "C[e,m,n] = Σ_k A[e,m,k] × B[e,k,n]"
+
+  inputs:
+    - {name: A, shape: [E, M, K], dtype: bf16}
+    - {name: B, shape: [E, K, N], dtype: bf16}
+  outputs:
+    - {name: C, shape: [E, M, N], dtype: bf16}
+
+  flops_analysis:
+    derivation: "2×E×M×K×N (E 个独立 GEMM)"
+    result: "2×E×M×K×N"
+
+  io_analysis:
+    derivation: "read A + read B + write C, 各 ×E"
+    total_elements: "E×(M×K + K×N + M×N)"
+
+  bound_analysis:
+    type: compute
+    flops_per_byte: "≈ 2K (同 GEMM)"
+    explanation: "compute bound; M 较小时效率随 MBS 增大 (MBS=1: 77%, MBS=4: 91%)"
+
+  latency_estimate:
+    method: compute_bound
+    formula: "flops / peak_flops / efficiency × grouped_factor"
+    hw_estimates:
+      GCU400:
+        estimated: 2239.2   # fc1 1491.5 + fc2 747.7
+        measured_ref:
+          shape: "[E=128, M=255, K=2048, N=1024] + [E=128, M=255, K=512, N=2048]"
+          source: "dsv4 L4E128 TEGroupedMLP _GroupedLinear fwd 实例 (GCU 多 stream matmul400: 16 kernel, fc1 p50 108.8µs + fc2 p50 114.8µs)"
+          measured_us: 2236.4   # fwd; bwd 3824.0 (bwd/fwd=1.71, 模型 fwd_bwd_scale=3 → bwd theory 4478µs, +17%)
+          theory_calibrated_us: 2239.2   # gap +0.1% (grouped_gemm factor 0.28)
+          theory_dense_us: 632.7        # gap -71.7% (0.28x, 修复前按 dense 0.95 效率低估)
+        status: "✓ aligned (compute_pattern_factors.grouped_gemm=0.28 @ device.yaml GCU400; 有效效率 0.95×0.28=0.266 = 91.9/346 TFLOPS 实测)"
+        params: {peak: "346 TFLOPS", efficiency: "0.95 × 0.28 (grouped, E>64 & per-expert M<512)", factor_root_cause: "小 M per-expert GEMM + 4 stream 实际串行 + 16 kernel launch/sync 间隙"}
+
+  basic_ref: "op::GroupMM"
+  trace_refs: ["te::te_general_grouped_gemm", "te::general_grouped_gemm"]
+  basic_config:
+    type: "std,2D"
+    schema:
+      - "A:<ExMxK>, B:<ExKxN> -> <ExMxN>"
+      - "A:<ExKxM>, B:<ExKxN> -> <ExMxN>"
+    flops: 2
+    io: 3
+    2D: true
+
+  precision:
+    sensitive: true
+    ulp: {fp16: 2, bf16: 2, fp8: 4, fp32: 0}
+    accumulation: fp32

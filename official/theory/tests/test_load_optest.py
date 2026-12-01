@@ -3,7 +3,7 @@ from theory.core.loaders import loader
 from theory.core import Op
 
 
-@pytest.mark.parametrize("path,filters", [("../data/0922_bs48_1100_op_dump_merge-fa-pad_gather-cache", ['flash_attn::varlen_fwd'])])
+@pytest.mark.parametrize("path,filters", [("readout/trace/0922_bs48_1100_op_dump_merge-fa-pad_gather-cache", ['flash_attn::varlen_fwd'])])
 def test_optrace_loader(
     path: str,
     filters: list,

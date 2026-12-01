@@ -1,0 +1,125 @@
+# Decode TPOT floor 计算器模型卡 (run/decode_floor.py 消费)
+# 任务: mt-f927fc863c29 [P1·10ms-TPOT 目标体系·T2] / SoT: model_benchmark_factory
+#       docs/hy4_extreme_inference_target_sot_20261107.md §2.2/§3.2
+# 结构事实来源 (provenance 各卡注明): 在位 config.json / NeMo AutoModel 模型页 /
+#   m31_porting_matrix_20261027.md / step5-preview-inference-summary.md /
+#   day0_qwen36_r3_w1_profile_20261024.md / HY4 算子模拟表Decode。
+# 单位约定: layers/experts 无单位; hidden/inter/lora 为元素数;
+#   kv 元素数 = (kv_lora + rope) 或 2*n_kv*head_dim; w_bytes = 每参数字节数。
+
+hy4:
+  name: HY4 (百B MoE 参照系)
+  provenance: SoT §1 + HY4_vllm xlsx 算子模拟表Decode (hidden 6144, 78L=21 indexer+57, E32 topk8+shared, MLA kv_lora 512+rope 64, indexer 16h x 64d topk2048, MTP3 accept 2.7)
+  hidden: 6144
+  layers: 78
+  moe_layers: 77
+  dense_inter: 6144
+  attn_params_per_layer: 84200000
+  attn: {type: mla, kv_lora: 512, rope: 64, indexer: {topk: 2048, local: 1024}}
+  moe: {experts: 32, topk: 8, shared: 1, inter: 2048}
+  mtp: {layers: 3, accept: 2.7}
+  vocab: 131072
+  vocab_note: SoT 未给 HY4 词表, 取 128K-class 估计 (embed/lm_head SP16 摊薄, 影响可忽略)
+  deployments:
+    16: {dp: 16, ep: 16}
+    32: {dp: 32, ep: 32}
+
+dsv41_1017:
+  name: DeepSeek-V4.1-Flash-1017
+  provenance: 70:/home/devdata/data-llm/deepseek-v4.1-flash-1017/config.json (2026-11-07 直读)
+  hidden: 5120
+  layers: 40
+  moe_layers: 37
+  dense_inter: 13824
+  attn_params_per_layer: 68000000
+  attn: {type: mla, kv_lora: 512, rope: 64, indexer: {topk: 512, local: 1024}}
+  attn_note: config 无 kv_lora_rank 键 (head_dim 512/kv_heads 1 布局), 取 DSV4 系 512+64=576 元素口径
+  moe: {experts: 384, topk: 6, shared: 1, inter: 2304}
+  moe_note: dspark 层 [37,38,39] 为 128E topk3 例外, 近似并入主 MoE (3/40 层, 量级可忽略)
+  mtp: {layers: 3, accept: 2.5}
+  mtp_note: num_nextn_predict_layers=3; accept 取 DSV4 nextn 实测带 2.5 (w4a8 档典型)
+  vocab: 129280
+  deployments:
+    8: {dp: 8, ep: 8}
+    16: {dp: 16, ep: 16}
+
+step5_preview:
+  name: Step-5-Preview
+  provenance: "NeMo AutoModel 模型页 (Step5ForCausalLM: 92L hidden 4096, 598.5B total/27.1B active, 69 SWA + 23 CSA, GQA 64Q:4KV x 192d, 88 MoE 层 352E topk8+shared1 inter 1536, dense L0/1/2/91 inter 13824, vocab 128896 untied, MTP 3 层) + step5-preview-inference-summary.md"
+  hidden: 4096
+  layers: 92
+  moe_layers: 88
+  dense_inter: 13824
+  attn: {type: gqa, q_heads: 64, kv_heads: 4, head_dim: 192, swa: {layers: 69, window: 512}, csa: {layers: 23, mode: full_ctx}}
+  csa_note: CSA 为 learned region-selected 稀疏; 选中集口径未公开, floor 按 full ctx 读 (上界近似, 注记)
+  moe: {experts: 352, topk: 8, shared: 1, inter: 1536}
+  mtp: {layers: 3, accept: 2.5}
+  mtp_note: checkpoint 含 3 nextn 层; accept 未实测, 取 2.5 (MTP3 典型带, HY4 实证 2.7)
+  vocab: 128896
+  deployments:
+    8: {dp: 8, ep: 8}
+    16: {dp: 16, ep: 16}
+
+minimax_m31:
+  name: MiniMax-M3.1-Flash
+  provenance: m31_porting_matrix_20261027.md config 快照 (60L hidden 6144, GQA 64:4 x 128, MoE 128E topk4+shared1 inter 3072, L0-2 dense inter 12288, MSA topk16 blocks x 128 + local 1, vocab 200064, mxfp8, 无 MTP)
+  hidden: 6144
+  layers: 60
+  moe_layers: 57
+  dense_inter: 12288
+  attn: {type: gqa, q_heads: 64, kv_heads: 4, head_dim: 128, sparse: {topk_blocks: 16, block: 128, local_blocks: 1}}
+  moe: {experts: 128, topk: 4, shared: 1, inter: 3072}
+  mtp: null
+  vocab: 200064
+  deployments:
+    8: {dp: 8, ep: 8}
+    16: {dp: 16, ep: 16}
+
+minimax_m3:
+  name: MiniMax-M3 (VL 428B/23B, mxfp8)
+  provenance: "129 直读 /topsmodels/data-llm/minimax-m3-mxfp8/config.json text_config (2026-11-08): 60L hidden 6144, GQA 64Q:4KV x 128 (rotary_dim 64), L0-2 dense inter 12288 / L3-59 MoE 128E topk4+shared1 inter 3072, MSA sparse topk16 blocks x 128 + local 1 (L3-59 sparse), vocab 200064 untied, num_mtp_modules 1, mxfp8; 规模口径 ~428B/23B (README) 佐证 R7 收口档案 mt-13bcb24b7d0a (factory docs/minimax_m3_day0_recipe.md §1)"
+  hidden: 6144
+  layers: 60
+  moe_layers: 57
+  dense_inter: 12288
+  attn: {type: gqa, q_heads: 64, kv_heads: 4, head_dim: 128, sparse: {topk_blocks: 16, block: 128, local_blocks: 1}}
+  sparse_note: MSA 选中集 = (16 topk + 1 local) x 128 = 2176 tok; L0-2 dense 全读未分层计 (同 minimax_m31 卡口径); 视觉塔 (CLIP 32L/1280) 不入文本 decode floor
+  moe: {experts: 128, topk: 4, shared: 1, inter: 3072}
+  mtp: {layers: 1, accept: 1.8}
+  mtp_note: num_mtp_modules=1 (VL 壳不构建, vllm recipe MTP/EAGLE3 可选); accept 未实测取 1.8 (MTP1 典型带, qwen36_35b 同先例)
+  vocab: 200064
+  deployments:
+    8: {tp: 8, ep: 8}
+    16: {tp: 16, ep: 16}
+
+qwen36_35b:
+  name: Qwen3.6-35B-A3B
+  provenance: "82:/datasets/train_model/qwen3.6-35b-a3b-fp8/config.json (2026-11-07 直读): 40L hidden 2048, E256 topk8 + shared(512), moe_inter 512, full_attention_interval 4 (10 full attn 16Q:2KV x 256d + 30 GDN 32v/16k x 128d conv4), vocab 248320, mtp_num_hidden_layers 1, partial_rotary 0.25"
+  hidden: 2048
+  layers: 40
+  moe_layers: 40
+  dense_inter: 0
+  attn: {type: hybrid_gdn, full: {layers: 10, q_heads: 16, kv_heads: 2, head_dim: 256}, gdn: {layers: 30, v_heads: 32, k_heads: 16, head_dim: 128, ssm_bytes_per_layer: 2097152}}
+  gdn_note: state = 32v x 128 x 128 x fp32 = 2MB/层 (mamba_ssm_dtype float32), 读+写计 2 次
+  moe: {experts: 256, topk: 8, shared: 1, inter: 512}
+  mtp: {layers: 1, accept: 1.8}
+  mtp_note: mtp_num_hidden_layers=1; accept 未实测取 1.8 (MTP1 典型带)
+  vocab: 248320
+  deployments:
+    1: {tp: 1}
+    8: {tp: 8}
+
+qwen3_8b:
+  name: Qwen3-8B (dense)
+  provenance: "129 R1 matrix gpu_a100 run.log (model /topsmodels/data-llm/Qwen3-8B) + HF 公开 config: 36L hidden 4096, GQA 32:8 x 128, inter 12288, vocab 151936 untied, 无 MTP"
+  hidden: 4096
+  layers: 36
+  moe_layers: 0
+  dense_inter: 12288
+  attn: {type: gqa, q_heads: 32, kv_heads: 8, head_dim: 128}
+  moe: null
+  mtp: null
+  vocab: 151936
+  deployments:
+    1: {tp: 1}
+    8: {tp: 8}

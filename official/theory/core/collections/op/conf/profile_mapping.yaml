@@ -1,0 +1,152 @@
+# Profile → Trace Op Mapping Configuration
+#
+# Maps trace op names (from oplist) to profile CPU op names (from rank-N.json.gz).
+# Used by `theory profile-align` CLI for per-shape alignment.
+#
+# Format:
+#   trace_op_name: profile_cpu_op_name
+#
+# Special values:
+#   __orphan__:<pattern>  — use orphan kernel (no External id) matching pattern
+#   __direct__             — use trace_op_name as profile_cpu_op_name (identity)
+#
+# Multi-kernel ops (multiple kernels per CPU op instance) are automatically
+# summed by get_op_durations().
+
+mappings:
+  # aten:: — direct match
+  aten::mm: __direct__
+  aten::mul: __direct__
+  aten::mul_: __direct__
+  aten::add: __direct__
+  aten::add_: __direct__
+  aten::copy_: __direct__
+  aten::sum: __direct__
+  aten::div: __direct__
+  aten::div_: __direct__
+  aten::cat: __direct__
+  aten::sigmoid: __direct__
+  aten::sigmoid_backward: __direct__
+  aten::silu_backward: __direct__
+  aten::pow: __direct__
+  aten::reciprocal: __direct__
+  aten::clamp: __direct__
+  aten::clamp_max_: __direct__
+  aten::gt: __direct__
+  aten::fill_: __direct__
+  aten::normal_: __direct__
+  aten::embedding_dense_backward: __direct__
+
+  # aten:: — fused kernel match (no direct CPU op in profile)
+  aten::_to_copy: triton_poi_fused__to_copy_arange_index_index_put_rsub_sub_view_0
+  aten::split_with_sizes: triton_poi_fused_clone_split_with_sizes_view_0
+  aten::log: triton_poi_fused_log_split_sub_0
+  aten::softplus_backward: triton_poi_fused__to_copy_add_exp_mul_neg_softplus_backward_4
+  aten::uniform_: aten::normal_
+  aten::embedding: aten::embedding_dense_backward
+  aten::neg: aten::pow
+
+  # te:: — autograd function names
+  te::rmsnorm_fwd: _OperationFuserAutogradFunction
+  te::rmsnorm_bwd: _OperationFuserAutogradFunctionBackward
+  te::generic_gemm: _Linear
+  te::fused_attn_fwd: FusedAttnFunc
+  te::fused_attn_bwd: FusedAttnFuncBackward
+  te::fused_rope_forward: FusedRoPEFunc
+  te::fused_rope_backward: FusedRoPEFuncBackward
+  te::fused_topk_with_score_function_fwd: FusedTopkScoreFunction
+  te::multi_tensor_adam: __orphan__:multi_tensor_adam
+  te::te_general_grouped_gemm: _GroupedLinear
+
+  # c10d:: — direct match
+  c10d::allreduce_: __direct__
+  c10d::allgather_into_tensor_coalesced_: __direct__
+  c10d::reduce_scatter_tensor_coalesced_: __direct__
+  c10d::broadcast_: __direct__
+  c10d::barrier: __direct__
+  c10d::_allgather_base_: __direct__
+  c10d::alltoall_base_: __direct__
+
+  # compile:: — triton fused kernels / autograd functions
+  compile::swiglu: triton_poi_fused__to_copy_mul_silu_view_0
+  compile::bias_swiglu: triton_poi_fused__to_copy_mul_silu_view_0
+  compile::swiglu_back: triton_poi_fused__to_copy_mul_silu_silu_backward_view_0
+  compile::weighted_swiglu: triton_poi_fused__to_copy_mul_silu_split_0
+  compile::weighted_swiglu_back: triton_poi_fused__to_copy_mul_silu_silu_backward_view_0
+  compile::_apply_gated_norm: _OperationFuserAutogradFunction
+  compile::_apply_output_gate: _OperationFuserAutogradFunction
+  compile::_compute_g_and_beta: "Torch-Compiled Region: 10/0"
+  compile::_prepare_qkv_for_gated_delta_rule: ChunkGatedDeltaRuleFunction
+  compile::bias_dropout_add_fused_train: triton_poi_fused_add_0
+  compile::_apply_expert_bias: triton_poi_fused_add_0
+  compile::calculate_cross_entropy_loss: triton_red_fused_copy__exp_sub_sum_unsqueeze_2
+  compile::calculate_gradients: triton_poi_fused_copy__div_split_unsqueeze_1
+  compile::calculate_logits_max: triton_red_fused__to_copy_max_0
+  compile::calculate_predicted_logits: triton_poi_fused__to_copy_arange_index_index_put_rsub_sub_view_0
+
+  # triton:: — autograd functions
+  triton::causal_conv1d_fwd_kernel: CausalConv1dFunction
+  triton::causal_conv1d_bwd_kernel: CausalConv1dFunctionBackward
+  triton::l2norm_fwd_kernel: l2norm_fwd_kernel_0
+  triton::l2norm_bwd_kernel: l2norm_bwd_kernel_0
+  triton::recompute_w_u_fwd_kernel: ChunkGatedDeltaRuleFunction
+  triton::chunk_local_cumsum_scalar_kernel: ChunkGatedDeltaRuleFunction
+  triton::chunk_fwd_kernel_o: ChunkGatedDeltaRuleFunction
+  triton::chunk_gated_delta_rule_fwd_kernel_h_blockdim64: ChunkGatedDeltaRuleFunction
+  triton::chunk_gated_delta_rule_fwd_kkt_solve_kernel: ChunkGatedDeltaRuleFunction
+  triton::chunk_gated_delta_rule_bwd_kernel_dhu_blockdim64: ChunkGatedDeltaRuleFunctionBackward
+  triton::chunk_bwd_kernel_dv_local: ChunkGatedDeltaRuleFunctionBackward
+  triton::prepare_wy_repr_bwd_kernel: ChunkGatedDeltaRuleFunctionBackward
+  triton::_sort_chunks_by_map_kernel: GeneratedBackwardFor_te_moe_chunk_sort_fwd_default
+  triton::_make_chunk_sort_map_kernel: GeneratedBackwardFor_te_moe_chunk_sort_fwd_default
+  triton::_permute_kernel: GeneratedBackwardFor_te_moe_permute_mask_map_fwd_default
+  triton::_unpermute_kernel: GeneratedBackwardFor_te_moe_unpermute_mask_map_fwd_default
+  triton::_row_id_map_pass_1_kernel: GeneratedBackwardFor_te_moe_permute_mask_map_fwd_default
+  triton::_row_id_map_pass_2_kernel: GeneratedBackwardFor_te_moe_permute_mask_map_fwd_default
+  triton::_row_id_map_pass_3_kernel: GeneratedBackwardFor_te_moe_permute_mask_map_fwd_default
+
+  # te_moe:: — direct profile CPU ops (bwd) or GeneratedBackwardFor (fwd)
+  te_moe::chunk_sort_bwd: __direct__
+  te_moe::chunk_sort_fwd: GeneratedBackwardFor_te_moe_chunk_sort_fwd_default
+  te_moe::permute_mask_map_bwd: __direct__
+  te_moe::permute_mask_map_fwd: GeneratedBackwardFor_te_moe_permute_mask_map_fwd_default
+  te_moe::unpermute_mask_map_bwd_no_probs: __direct__
+  te_moe::unpermute_mask_map_fwd: GeneratedBackwardFor_te_moe_unpermute_mask_map_fwd_default
+
+  # apex
+  apex:fused_weight_gradient_mlp_cuda::wgrad_gemm_accum_fp32: LinearWithGradAccumulationAndAsyncCommunicationBackward
+
+# ---------------------------------------------------------------------------
+# Inference phase segments (分相分段归属词表 — 训练/推理共道 SoT, ms-4cd33313 W2)
+#
+# 归属顺序: custom_ops (engine op 名精确前缀, 归属优先) → fallback (名字兜底,
+# 先按 op 名后按 kernel 名; 桶序即匹配序 — attn 必须在 dense_gemm 前:
+# GDN/FA kernel 名常含 cutlass/gemm 字样, 先归 attn 防桶污染, 原型实证)。
+# join 失配 (无 External id 且无 correlation 桥) 时 op_name 为空, 纯走 kernel 名。
+# 消费方: theory segments.py SegmentVocab / factory extract_inference_phase_metrics。
+# ---------------------------------------------------------------------------
+segments:
+  custom_ops:
+    - {segment: moe, pattern: '^(vllm::)?(moe_forward_shared|moe_forward|fused_moe|moe_permute|moe_sum|topk_softmax|moe_align|moe_fused_gate)'}
+    - {segment: attn, pattern: '^(vllm::)?(unified_attention|unified_mla_attention|qwen_gdn_attention|mamba_mixer|linear_attention|short_conv|sparse_attn_indexer|deepseek_v4_attention|gdn_attention|triton_attn)|_vllm_fa3_C::|^(vllm::)?flash_attn'}
+    - {segment: comm, pattern: '^(symm_mem::|nccl::)|multimem_all_reduce'}
+  fallback:
+    - {segment: comm, pattern: 'nccl|allreduce|all_reduce|all_gather|allgather|reduce_scatter|multimem|symm_mem|one_shot|two_shot|trtllm.*(reduce|allreduce)'}
+    - {segment: samp, pattern: 'top_p|top_k|renorm|sampl|argmax|multinomial|softmax_lastdim'}
+    - {segment: norm_rope, pattern: 'rms_?norm|layer_norm|layernorm|rotary|rope'}
+    # [embedding 词表缺口补齐 — W4-r2 移交件② (ms-4cd33313 §9 → R1/perf-align,
+    # mt-32d3766fbb09)]: vllm::vocab_parallel_embedding (TP 词表分片) 与
+    # aten::embedding 此前落 other — embedding = 解码器执行流首段
+    # (INFERENCE_MODULE_ORDER embedding→attn→…), 与训练 MODULE_RULES
+    # embedding 同位。sglang tensor_parallel::VocabParallelEmbedding 同被覆盖。
+    # 位序: norm_rope 之后 — rotary_embedding 归 rope (先命中),
+    # embedding 词表只兜纯 embedding 族 (vocab_parallel/embedding 等)。
+    - {segment: embedding, pattern: 'embedding'}
+    - {segment: attn, pattern: 'fused_recurrent|gated_delta|delta_rule|chunk_delta|fla_|flash::|flash_attn|fa3|paged_attn|decode_attention|attention_kernel|core_attention|gdn|_fa_C'}
+    - {segment: moe, pattern: 'fused_moe|moe_align|moe_sum|topkGating|topk_softmax|silu_and_mul|gemm_grouped|grouped_gemm|MoeFC|MoeGemm|finalize|expandInputRows|computeProblemSizes'}
+    - {segment: dense_gemm, pattern: 'aten::(mm|bmm|matmul|addmm)|nvjet|cublas|cutlass|gemm'}
+    # [82 nsys 采集 2026-10-21 补齐 — other 桶 top 缺口 (ms-4cd33313 W3)]:
+    # causal_conv1d = qwen3.6 GDN conv (attention 结构组成, 归 attn);
+    # reshape_and_cache_flash = vllm KV cache 写 (attn 相位伴生, 归 attn);
+    # coverage 91.7% -> other 8.3% 中此二类占 ~1.8% (96ms+73ms/5380ms dev0)
+    - {segment: attn, pattern: 'causal_conv1d|reshape_and_cache_flash'}

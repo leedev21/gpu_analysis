@@ -1,0 +1,14 @@
+model:
+  name: qwen3_8b
+  size: 8
+  num_layers: 36
+  hidden_size: 4096
+  ffn_hidden_size: 12288
+  num_attention_heads: 32
+  num_hidden_dim: 128
+  num_query_groups: 4
+  vocab_size: 151936
+  swiglu: true
+  normalization: rmsnorm
+  position_embedding_type: rope
+  attention_type: multihead

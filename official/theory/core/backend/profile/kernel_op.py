@@ -51,8 +51,7 @@ class KernelOpMap(object):
             if split_s == ';':
                 op_split = op.split('::')
                 if op_split[0] not in ['OP', 'aten', 'None']:
-                    print(aten_name, op_list, op_type)
-                    input('Err')
+                    pass
                 self.regist_aten(aten_name, op_list, op_type)
 
     def read_aten_map(self, data, sep='\t'):
@@ -61,8 +60,7 @@ class KernelOpMap(object):
             if len(items) == 1 and items[0] == '':
                 continue
             if len(items) not in [4, 5]:
-                print(len(items), items)
-                input('Err')
+                pass
             if items[3] not in ['None', '2D', '1D', 'RNG', 'SFU']:
                 pass
                 # print(len(items), items)
@@ -189,7 +187,7 @@ class KernelOp(object):
         self.res = self.map.match(_str)
         if not self.res.get('op_name'):
             print('res:', _str, self.res)
-            print('no op_name in res')
+            pass
             exit()
         if not self.res:
             self.op_name = _str
@@ -264,7 +262,7 @@ class KernelOp(object):
         return name
 
     def show(self):
-        print('==============' + self.name() + '==============')
+        pass
         for item in self.map.tags:
             if item == 'op_name':
                 continue

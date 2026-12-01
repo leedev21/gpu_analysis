@@ -1,0 +1,872 @@
+# Attention + Communication + Embedding semantic models
+
+op::AttnFwd:
+  description: "Flash attention forward: O = softmax(Q×K^T / √d) × V"
+  category: attention
+  inputs:
+    - {name: Q, role: activation, shape: [B, S_q, NH_q, D_qk]}
+    - {name: K, role: activation, shape: [B, S_kv, NH_kv, D_qk]}
+    - {name: V, role: activation, shape: [B, S_kv, NH_kv, D_v]}
+  outputs:
+    - {name: O, shape: [B, S_q, NH_q, D_v]}
+  bindings:
+    B: "input[0][-4]"
+    S_q: "input[0][-3]"
+    NH_q: "input[0][-2]"
+    D_qk: "input[0][-1]"
+    S_kv: "input[1][-3]"
+    NH_kv: "input[1][-2]"
+    D_v: "input[2][-1]"
+  compute:
+    pattern: attention
+    handler: flash_attn
+    flops_structure:
+      2D: ["QK^T: 2*B*NH_q*S_q*D_qk*S_kv", "AV: 2*B*NH_q*S_q*S_kv*D_v"]
+      1D: ["softmax: 7*B*NH_q*S_q*S_kv"]
+      SFU: ["exp: 1*B*NH_q*S_q*S_kv"]
+    causal_scale: 0.5
+    causal_default: "trace 级 flag: conf/trace/te.yaml te::fused_attn_fwd/bwd 设 causal: true (NVTE_CAUSAL_MASK); 调用方显式 causal= 传参优先"
+    fwd_bwd_scale: 3
+    gqa_qthin_streaming_regime: "GQA varlen q-thin 流式 regime (t-ae3251f0a7a3 轮七簇b): s_q≤128 单 m-block ∧ nh_kv<nh_q (GQA) ∧ s_kv≥4096 时 fa2 varlen fwd grid=(m_blocks, nh_q) 仅 nh_q CTA < SM 数 → KV 流带宽饱和 (H20 实测单遍 ~66GB/s 恒定, 13 行 SK 7180-689304 实测/理论 2.728-2.996 渐近 3.00; 32 CTA<78 SM, GQA 4:1 KV 重读聚合 ~264GB/s vs FA io 校准有效带宽 ~1.19TB/s=4TB/s×0.297, flops<10% io-bound); GCU400 同形 r 0.894-0.965 全带内 (FA 路径 compute-bound, FA_fp16 0.38 derate 覆盖) — per-hw 分叉, 因子不触发。效率因子口径由 op_theory_backfill FA_VARLEN regime 路由承载 ({H20SXM: ×2.95, 未校准 hw 诚实回落}; 同簇A DSA dense 结构路由先例); 本模型 flat 口径仅方形/近方形 anchor (S-sweep 14 行 aligned 实证), 勿在本模型加全局因子; 证据域 op=_vllm_fa2_C::varlen_fwd, 新拼写/新 hw 扩面需先落 sweep 行"
+  precision:
+    sensitive: true
+    ulp: {fp16: 4, bf16: 4, fp8: 8, fp32: 1}
+    accumulation: fp32
+    risk_ops: [softmax, matmul_accumulation, scaling]
+    ref_impl: "launcher/scripts/native_flash_mla_test.py"
+
+op::AttnBwd:
+  description: "Flash attention backward"
+  category: attention
+  inputs:
+    - {name: Q, role: activation}
+    - {name: K, role: activation}
+    - {name: V, role: activation}
+    - {name: O, role: activation}
+    - {name: dO, role: grad_output}
+  outputs: [{name: dQ}, {name: dK}, {name: dV}]
+  bindings:
+    B: "input[0][-4]"
+    S_q: "input[0][-3]"
+    NH_q: "input[0][-2]"
+    D_qk: "input[0][-1]"
+    S_kv: "input[1][-3]"
+    NH_kv: "input[1][-2]"
+    D_v: "input[2][-1]"
+  compute:
+    pattern: attention
+    handler: flash_attn
+    bwd: true
+    flops_structure:
+      2D: ["QK^T recompute: 2*B*NH_q*S_q*D_qk*S_kv", "dP=dO*V^T: 2*B*NH_q*S_q*S_kv*D_v", "dV=P^T*dO: 2*B*NH_q*S_q*S_kv*D_v", "dQ=dS*K: 2*B*NH_q*S_q*D_qk*S_kv", "dK=dS^T*Q: 2*B*NH_q*S_q*D_qk*S_kv"]
+      1D: ["softmax bwd: 7*B*NH_q*S_q*S_kv"]
+      SFU: ["exp: 1*B*NH_q*S_q*S_kv"]
+    gemm_structure_note: "5 GEMMs (QK-family 3 + AV-family 2) — FA2 flash_bwd_kernel.h / FA3 mainloop_bwd_sm90_tma_gmma_ws.hpp / cuDNN sdpa_backward 一致; causal 下三角每项 x0.5 (2D/1D/SFU/attn-matrix io 同步减半)。TE cuDNN max512 后端 (seqlen<=512) 保存 P 免 QK^T 重算 → 4 GEMMs。GQA: dK/dV 按 NH_q 计 per-head 贡献 (组内累加不改变总量)"
+    causal_scale: 0.5
+    causal_default: "与 AttnFwd 同 (trace 级 flag, te::fused_attn_bwd causal: true)"
+    fwd_bwd_scale: 3
+  precision:
+    sensitive: true
+    ulp: {fp16: 4, bf16: 4, fp8: 8, fp32: 1}
+    accumulation: fp32
+
+op::AllReduce:
+  description: "All-reduce: all ranks get sum of input tensors (ring 流量 2(W-1)/W×N @ D-D/2 单向带宽; alpha-beta: +固定时延, 标量同步类 +barrier 等待)"
+  category: comm
+  inputs: [{name: data, role: activation, shape: [...]}]
+  outputs: [{name: reduced, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: comm, flops_formula: "0", io_formula: "2 * N"}
+  precision: {sensitive: false, bitmatch: true}
+  link_model: "per-rank ring traffic = 2(W-1)/W x N bytes at D-D/2; latency = comm_alpha + traffic/BW (+ comm_sync_wait if 标量同步类 ≤64B, 见 hardware_base.get_ccl_latency 与 device.yaml link 注释)"
+
+op::AllGather:
+  description: "All-gather: concatenate input from all ranks (ring 链路流量 (W-1)×shard @ D-D/2 单向带宽, W=comm 组大小)"
+  category: comm
+  inputs: [{name: data, role: activation, shape: [...]}]
+  outputs: [{name: gathered, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: comm, flops_formula: "0", io_formula: "2 * N"}
+  precision: {sensitive: false, bitmatch: true}
+  link_model: "N = per-rank 输入分片 (hardware get_ccl_latency 约定: AG data_shape=shard); per-rank ring traffic = (W-1) x N bytes at D-D/2 (latency 由 hardware 层 get_ccl_latency 计算; 小消息 (≤comm_sync_wait.allgather.max_bytes) 额外叠加标定的 barrier 等待)"
+
+op::ReduceScatter:
+  description: "Reduce-scatter: reduce then scatter chunks to ranks (ring 链路流量 (W-1)×shard @ D-D/2 单向带宽)"
+  category: comm
+  inputs: [{name: data, role: activation, shape: [...]}]
+  outputs: [{name: scattered, shape: [...]}]
+  bindings: {N: "output[0].size"}
+  compute: {pattern: comm, flops_formula: "0", io_formula: "2 * N"}
+  precision: {sensitive: false, bitmatch: true}
+  link_model: "per-rank ring traffic = (W-1) x N_out bytes at D-D/2 (latency 由 hardware 层 get_ccl_latency 计算)"
+
+op::AllToAll:
+  description: "All-to-all: exchange data between ranks (MoE dispatch)"
+  category: comm
+  inputs: [{name: data, role: activation, shape: [...]}]
+  outputs: [{name: exchanged, shape: [...]}]
+  bindings: {N: "input[0].size"}
+  compute: {pattern: comm, flops_formula: "0", io_formula: "2 * N"}
+  precision: {sensitive: false, bitmatch: true}
+
+op::EmbeddingFwd:
+  description: "Embedding lookup forward: C = weight[indices]"
+  category: embedding
+  inputs:
+    - {name: weight, role: weight, shape: [V, H]}
+    - {name: indices, role: index, shape: [B, N], dtype_constraint: [int32, int64]}
+  outputs: [{name: output, shape: [B, N, H]}]
+  bindings: {V: "input[0][-2]", H: "input[0][-1]", B: "input[1][-2]", N: "input[1][-1]"}
+  compute: {pattern: embedding, flops_formula: "0", io_formula: "2 * N * H", params_formula: "V * H", activation_formula: "N * H"}
+  precision: {sensitive: false, bitmatch: true}
+
+op::EmbeddingBwd:
+  description: "Embedding lookup backward: grad_weight[indices] += grad_output"
+  category: embedding
+  inputs:
+    - {name: grad_output, role: grad_output, shape: [B, N, H]}
+    - {name: indices, role: index, shape: [B, N], dtype_constraint: [int32, int64]}
+    - {name: weight, role: weight, shape: [V, H]}
+  outputs: [{name: grad_weight, shape: [V, H]}]
+  bindings: {V: "input[2][-2]", H: "input[2][-1]", B: "input[0][-3]", N: "input[0][-2]"}
+  compute: {pattern: embedding, flops_formula: "0", io_formula: "3 * N * H + V * H", params_formula: "V * H"}
+  precision: {sensitive: false, bitmatch: true}
+
+# GDN (Gated Delta Net) kernel 语义模型
+op::PrepareWyReprBwd:
+  description: "GDN WY表示梯度: 8组GEMM+Sylvester双乘 (fla wy_fast.py L110-230). 输入 k,v,β,g(decay),A(下三角逆),dw,du → dk,dv,db,dg"
+  category: gdn_linear_attention
+  inputs:
+    - {name: k, role: activation, shape: [N, B, H, D_k]}
+    - {name: v, role: activation, shape: [N, B, H, D_v]}
+    - {name: beta, role: activation, shape: [N, B, H]}
+    - {name: g, role: activation, shape: [N, B, H]}
+    - {name: A, role: activation, shape: [N, B, H, T]}
+    - {name: dw, role: grad_output, shape: [N, B, H, D_k]}
+    - {name: du, role: grad_output, shape: [N, B, H, D_v]}
+  outputs:
+    - {name: dk, shape: [N, B, H, D_k]}
+    - {name: dv, shape: [N, B, H, D_v]}
+    - {name: db, shape: [N, B, H]}
+    - {name: dg, shape: [N, B, H]}
+  bindings:
+    N: "input[0][-4]"
+    B: "input[0][-3]"
+    H: "input[0][-2]"
+    D_k: "input[0][-1]"
+    D_v: "input[1][-1]"
+    T: "input[4][-1]"
+  compute:
+    pattern: wy_repr_backward
+    flops_structure:
+      2D: ["Phase1: dw@k_bg^T: 2·N·H·D·T", "Phase1: A@dw: 2·N·H·D·T",
+           "Phase2: du@v_b^T: 2·N·H·D·T", "Phase2: A@du: 2·N·H·D·T",
+           "Phase3: A@(A@dA) ×2: 4·N·H·T²/T", "Phase4: dA@k: 2·N·H·D·T",
+           "Phase4: k@k^T: 2·N·H·D·T/T", "Phase4: kb^T@dA: 2·N·H·D·T"]
+      1D: ["β·2^g 门控 ×4: 4·N·H·D", "db 归约 ×2: 2·N·H·D", "dg 差分: N·H·T"]
+    total_flops_hint: "≈ 28.7 GFLOPs @ N=4096,H=32,D=128,T=64"
+    io_explanation: "读 k+v+β+g+A+dw+du 7 tensors + 写 dk+dv+db+dg 4 tensors"
+
+op::ChunkGatedDeltaFwd:
+  description: "GDN fwd 递推核 h_blockdim64 (fla chunk_delta_h.py L466, kernel 级 API): 逐 chunk 串行更新 hidden state; v_new = u − w@h; h ← exp(g_last)·h + k^T@v_new; 写出 per-chunk h [B,NT,H,K,V] + 终态 ht (恒 fp32) + v_new (SAVE_NEW_VALUE)"
+  category: gdn_linear_attention
+  trace_refs: [sglang_fla::chunk_gated_delta_rule_fwd_h, chunk_gated_delta_rule_fwd_kernel_h]
+  inputs:
+    - {name: k, role: activation, shape: [B, T, HK, K]}
+    - {name: w, role: activation, shape: [B, T, H, D_k]}
+    - {name: u, role: activation, shape: [B, T, H, D_v]}
+    - {name: g, role: activation, shape: [B, T, H]}
+    - {name: h0, role: activation, shape: [B, H, D_k, D_v], optional: true}
+  outputs:
+    - {name: h, shape: [B, NT, H, D_k, D_v]}
+    - {name: v_new, shape: [B, T, H, D_v]}
+    - {name: ht, shape: [B, H, D_k, D_v]}
+  bindings:
+    B: "input[0][-4]"
+    T: "input[0][-3]"
+    HK: "input[0][-2]"
+    D_k: "input[0][-1]"
+    H: "input[1][-2]"
+    D_v: "input[2][-1]"
+  compute:
+    pattern: chunked_linear_attention
+    flops_structure:
+      2D: ["w@h (v_new 计算): 2·T·H·D_k·D_v", "k^T@v_new (状态更新): 2·T·H·D_k·D_v"]
+      1D: ["v_new 加法: T·H·D_v", "衰减乘 exp(g_last): NT·H·D_k·D_v"]
+      SFU: ["exp(g_last): NT·H·(D_v/BV)"]
+    total_flops_hint: "2D = 4·T·H·D_k·D_v = 8.59 GFLOPs @ B=1,T=4096,H=32,D=128 (BT=64, NT=64); H20 实测 kernel 直配 p50=165.25µs → 2D 有效 36.9% (串行 64 chunk 递推 + grid (V/BV,N·H)=128 块×4 warps 低占用), basic 2D 系数 512 (源码 2 组 dot per chunk-head 真实值, 不锚定; H20 实测有效 36.9% 属串行递推+低占用实现差距, 以比值呈现)"
+    io_explanation: "读 k+v+w+g (~3) + 写 v_new (1) + 写 h (NT·H·D_k·D_v = 2·T·H·D_k) ≈ 6·T·H·D 元素。
+      C9 审计补 (2026-11-12, fla0.2.2 源码): + h0 读 (增量模式, 状态 cache) + ht 写 (恒 fp32,
+      wrapper L489 dtype=torch.float32, 2× 宽); k 为 HK 共享读 (GVA, L2 理想口径); g fp32。
+      状态 dtype 参数化 (mt-01e7e393f88c ①): h0/ht 状态项宽随 mamba_state_bpe
+      (4=fp32 缺省 fla 原生 / 2=bf16 P76 生产 mamba_ssm_dtype, 同 GDN_RecurrentFwd
+      run-conf feature 注入口径)。
+      fork 差异: vanilla preprocess_qkw (g≠None, +4·T·H·K io + 1 launch) 在 sglang_fla/q36k
+      trace 均无对应行 — 疑融合/前置, 待容器源码核验 (calib C11c)。"
+    applicability: "BT=64, K=V=D≤256, USE_G/SAVE_NEW_VALUE=True; fla 0.2.x chunk_delta_h.py"
+
+op::ChunkKktSolve:
+  description: "GDN fwd KKT+solve 融合核 (fla chunk_fwd.py): A = (I + tril(β·2^(g_i-g_j)·K@K^T, -1))^{-1} per chunk. 输入 k,g,β,A(原地输出)"
+  category: gdn_linear_attention
+  inputs:
+    - {name: k, role: activation, shape: [N, B, H, D]}
+    - {name: g, role: activation, shape: [N, B, H]}
+    - {name: beta, role: activation, shape: [N, B, H]}
+    - {name: A, role: output, shape: [N, B, H, T]}
+  outputs:
+    - {name: A, shape: [N, B, H, T]}
+  bindings:
+    N: "input[0][-4]"
+    B: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    T: "input[3][-1]"
+  compute:
+    pattern: kkt_tril_solve
+    flops_structure:
+      2D: ["KKT: 10 组 [BC,BK]×[BK,BC] × ceil(D/BK): 80·N·B·H·D",
+           "块合并求逆: 16 组 [BC,BC]×[BC,BC]: 16·N·B·H·D"]
+      1D: ["串行前向替代: 4×(BC-2) 步依赖链/块: 192·N·B·H·D (H20 校准, real ~9)"]
+      SFU: ["exp2 门控: 10·BC²/(BT·D) ≈ 0.3·N·B·H·D"]
+    total_flops_hint: "≈ 4.8 GFLOPs (effective) @ N·B·H·D=16.8M; real 2D 1.61G + real 1D 0.15G; H20 实测 94.69µs"
+    io_explanation: "读 k+g+β (3) + 写 A (1); A=[N,B,H,BT] 为 (I+A)^{-1} 下三角块"
+    applicability: "BT=64, BC=16, D=128, num_warps=1 (fla autotune); 串行 solve 链 + 单 warp/块 occupancy ~1 → roofline(18µs) 的 ~19%"
+
+op::GDN_ChunkO:
+  description: "GDN 前向输出核 (fla chunk_o.py chunk_fwd_kernel_o): o = (q·scale)@h + [((q·scale)@k^T)⊙exp(g_i−g_j) 因果]@v; h 为 per-chunk 状态 [B,NT,H,K,V], g 为 chunk 内累计衰减"
+  category: gdn_linear_attention
+  trace_refs: ["triton::chunk_fwd_kernel_o"]
+  inputs:
+    - {name: q, role: activation, shape: [B, T, H, D_k]}
+    - {name: k, role: activation, shape: [B, T, H, D_k]}
+    - {name: v, role: activation, shape: [B, T, H, D_v]}
+    - {name: h, role: activation, shape: [B, NT, H, D_k, D_v]}
+    - {name: g, role: activation, shape: [B, T, H]}
+  outputs:
+    - {name: o, shape: [B, T, H, D_v]}
+  bindings:
+    B: "input[0][-4]"
+    T: "input[0][-3]"
+    H: "input[0][-2]"
+    D_k: "input[0][-1]"
+    D_v: "input[2][-1]"
+    NT: "input[3][-4]"
+  compute:
+    pattern: chunked_linear_attention_output
+    flops_structure:
+      2D: ["q@h (跨 chunk 状态): 2·T·H·D_k·D_v", "qk^T (chunk 内): 2·T·H·BT·D_k", "A@v (chunk 内): 2·T·H·BT·D_v"]
+      1D: ["safe_exp 门控/因果掩码/scale/fp32→bf16: ~7·T·H·D (fp32)"]
+      SFU: ["exp(b_g)[BT]+safe_exp[BT,BT] per V-block·chunk·head: ~1·T·H·D"]
+    total_flops_hint: "real 2D = (2·D_v + 2·BT·(1+D_v/D_k))·T·H·D_k = 512·T·H·D = 8.59 GFLOPs @ B=1,T=4096,H=32,D=128 (BT=64); H20 实测 kernel 直配 p50=123.78µs → 纯 2D roofline(59.8µs) 有效 48.3% (BV=64<V 重复 qk^T + [64,128] 小 tile + 门控链), basic 2D 系数 512 (3 组 dot 算法结构值; H20 观测 BV=64 时 qk^T 每 i_v 程序重复 → 实际 640, 该冗余为 autotune 配置依赖, 计入实现差距以比值呈现, 不锚定)"
+    io_explanation: "读 q+k+v+h(NT·H·D_k·D_v=2·T·H·D_k)+g(~0) + 写 o ≈ 6·T·H·D 元素"
+    applicability: "BT=64, K=V=D≤256, USE_G=True (g_gamma=None), BV=64; fla 0.2.x chunk_o.py"
+  precision:
+    sensitive: true
+    ulp: {fp16: 2, bf16: 2, fp32: 0}
+    accumulation: fp32
+    risk_ops: [matmul_accumulation, decay_gating_exp]
+
+op::GDN_PrepareQKV:
+  description: "GDN QKV 准备 compile 区域 (megatron gated_delta_net.py _prepare_qkv_for_gated_delta_rule, torch.compile): qkv split → qk|v → l2norm(qk) → split q,k → repeat_interleave(HV/HK) → 6× contiguous (q/k/v/gate/beta/alpha)"
+  category: gdn_linear_attention
+  subcategory: memory_preparation
+  trace_refs: ["compile::_prepare_qkv_for_gated_delta_rule", "compile::_prepare_qkv"]
+  inputs:
+    - {name: qkv, role: activation, shape: [B, T, "(2*HK+HV)*D"]}
+    - {name: gate, role: activation, shape: [B, T, HV, D]}
+    - {name: beta, role: activation, shape: [B, T, HV]}
+    - {name: alpha, role: activation, shape: [B, T, HV]}
+  outputs:
+    - {name: q, shape: [B, T, HV, D]}
+    - {name: k, shape: [B, T, HV, D]}
+    - {name: v, shape: [B, T, HV, D]}
+  bindings:
+    B: "input[0][-3]"
+    T: "input[0][-2]"
+    W: "input[0][-1]"
+  compute:
+    pattern: l2norm_repeat_materialize
+    # 8-kernel compile 簇 (H20 profile@82): clone_split_view_0 (qk contiguous)
+    # + l2norm_fwd + clone_expand×2 (q/k repeat_interleave) + clone_split_view_3
+    # (v contiguous) + clone_4 (gate contiguous) + clone_5×2 (beta/alpha)。
+    # io = 5.5 per qkv 元素: qk clone 1 + l2norm 1 + q/k repeat 0.75×2 +
+    # v clone 1 + gate clone 1 (v/gate 宽 = 2HK·D = HV·D @ HV=2HK)。
+    flops_structure:
+      1D: ["l2norm 平方+求和+缩放: 3·T·2HK·D = 1.5·qkv"]
+      SFU: ["rsqrt per qk 行: T·2HK ≈ 0.004·qkv"]
+    total_flops_hint: "1D 50.3M + SFU 134K @ qkv=[1,4096,8192] (计算可忽略, io 主导)"
+    io_explanation: "5.5·qkv 元素 = 185M 元素 (370MB bf16): 1 (qk clone) + 1 (l2norm r+w) + 0.75×2 (q/k repeat: 读 HK·D 写 HV·D) + 1 (v clone) + 1 (gate clone) + ~0.015 (beta/alpha)"
+    io_pattern: gather_scatter
+    io_pattern_reason: "compile 簇有效带宽 856GB/s (21% H20 峰值): fla l2norm_fwd BT=16×1warp → 291GB/s (13.6x 低于 roofline) + 82 节点 inductor clone codegen 1.2-1.5TB/s → 同 MoEUnpermute/ApplyExpertBias 多 kernel 低效约定"
+    applicability: "HV=2HK (repeat 2), D=128, input[0] = (2HK+HV)·D per token conv 输出; H20 实测簇 432.9µs (n=48) → 理论 386.5µs (0.89x); 旧 runtime input[0]=[q|k|v] 12288 宽时系数 3.68 需重校准"
+  precision:
+    sensitive: false
+    bitmatch: false
+    accumulation: fp32
+
+op::ChunkGatedDeltaBwd:
+  description: "GDN bwd 状态梯度主核 (fla chunk_delta_h.py dhu_blockdim64): 反向逐 chunk 递推 dh, 输出 dv2 = dv + (k@dh)·decay"
+  category: gdn_linear_attention
+  inputs:
+    - {name: q, role: activation, shape: [N, B, H, D]}
+    - {name: k, role: activation, shape: [N, B, H, D]}
+    - {name: w, role: activation, shape: [N, B, H, D]}
+    - {name: g, role: activation, shape: [N, B, H]}
+    - {name: do, role: grad_output, shape: [N, B, H, D]}
+    - {name: dv, role: grad_output, shape: [N, B, H, D]}
+  outputs:
+    - {name: dh, shape: [N, NT, H, D, D]}
+    - {name: dv2, shape: [N, B, H, D]}
+  bindings:
+    N: "input[0][-4]"
+    B: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+  compute:
+    pattern: chunked_state_backward_recurrence
+    flops_structure:
+      2D: ["dv = k@dh: 2·N·B·H·D²", "dh += q^T@(scale·do): 2·N·B·H·D²", "dh -= w^T@dv2: 2·N·B·H·D²"]
+      1D: ["decay/b_q 门控缩放 + dv 累加: ~10·N·B·H·D (fp32)"]
+      SFU: ["exp2 门控: 3×[BT] per block-chunk ≈ 0.03·N·B·H·D"]
+    total_flops_hint: "real 2D = 6·D·(N·B·H·D) = 12.88 GFLOPs @ [1,4096,32,128]; basic 2D 系数 768 (源码 3 组 dot per chunk-head 真实值, 不锚定; H20 实测有效 32.7% 系 NT=T/BT 串行递推依赖链, 以比值呈现)"
+    io_explanation: "读 q+k+w+do+dv (5×N·B·H·D) + g (N·B·H) + 写 dh (N·NT·H·D²) + dv2 (N·B·H·D)"
+    applicability: "BT=64, K=V=D≤256; grid=cdiv(V,BV)·N·HV=64 blocks + NT=T/64 串行递推 (dot 依赖链) → roofline 仅 ~32%, 2D 系数按 H20 L4E128 kernel 直配 p50 281.28µs 校准 (原 1304.45µs 为 func wall 混入已修); NT/B 增大线性外推有效, H/N 增大 (grid 填满机器) 时高估"
+
+op::ChunkBwdDqkwg:
+  description: "GDN bwd dq/dk/dw/dg 梯度核 (fla chunk_o.py chunk_bwd_kernel_dqkwg): dq = (do@h^T + (do@v^T ⊙ exp2(g_i−g_j) 下三角)·scale@k)·exp2(g)·scale; dk = (v@dh^T + (同 ds)^T@q)·exp2(g_last−g); dw = −dv@h^T; dg = Σ(dq⊙q)−Σ(dk⊙k)+链式项"
+  category: gdn_linear_attention
+  trace_refs: ["triton::chunk_bwd_kernel_dqkwg"]
+  inputs:
+    - {name: q, role: activation, shape: [B, T, H, D_k]}
+    - {name: k, role: activation, shape: [B, T, H, D_k]}
+    - {name: v, role: activation, shape: [B, T, H, D_v]}
+    - {name: g, role: activation, shape: [B, T, H]}
+    - {name: h, role: activation, shape: [B, NT, H, D_k, D_v]}
+    - {name: do, role: grad_output, shape: [B, T, H, D_v]}
+    - {name: dh, role: grad_output, shape: [B, NT, H, D_k, D_v]}
+    - {name: dv, role: grad_output, shape: [B, T, H, D_v]}
+  outputs:
+    - {name: dq, shape: [B, T, H, D_k]}
+    - {name: dk, shape: [B, T, H, D_k]}
+    - {name: dw, shape: [B, T, H, D_k]}
+    - {name: dg, shape: [NK, B, T, H]}
+  bindings:
+    B: "input[0][-4]"
+    T: "input[0][-3]"
+    H: "input[0][-2]"
+    D_k: "input[0][-1]"
+    D_v: "input[2][-1]"
+    NT: "input[4][-4]"
+  compute:
+    pattern: chunked_linear_attention_backward
+    flops_structure:
+      2D: ["dq_inter=do@h^T: 2·B·T·H·K·V", "dk_inter=v@dh^T: 2·B·T·H·K·V", "dw=dv@h^T: 2·B·T·H·K·V",
+           "dq_local=ds@k: 2·B·T·H·K·BT", "dk_local=ds^T@q: 2·B·T·H·K·BT",
+           "ds=do@v^T (每 k-block 程序重复): 2·B·T·H·(K/BK)·V·BT"]
+      1D: ["门控链 (decay/scale 乘, dg 行归约, dg_last): ~9·B·T·H·D (fp32)"]
+      SFU: ["exp2(g)/exp2(g_last−g)/exp2(g_i−g_j): ~0.5·B·T·H·D"]
+    total_flops_hint: "real 2D = B·T·H·[6·K·V + 4·K·BT + 2·(K/BK)·V·BT] = 21.47 GFLOPs @ B=1,T=4096,H=32,K=V=128,BT=BK=BV=64 (grid (K/BK,NT,B·H), 每 chunk-head 20 dots); H20 tilelang 实测 (通用名 kernel_kernel, ChunkGatedDeltaRuleFunctionBackward 启动) p50=491.3µs → 2D 有效 13.4% (tilelang codegen 低效, GCU triton 同核 232.7µs = 26.7%), basic 2D 系数 1280 (TTIR 结构值含 ds 每 k-block 重复, 不锚定, 实现差距以比值呈现)"
+    io_explanation: "读 q+k+v+g+h+do+dh+dv (~9·B·T·H·D, h/dh 各 2·T·H·D) + 写 dq+dk+dw+dg (~3·B·T·H·D) ≈ 12·B·T·H·D 元素 (k-block 程序重复读 v/do/dv/h/dh 另 ~3, 不入 shape 口径)"
+    applicability: "BT=64, BK=BV=64, K=V=D≤256; grid (K/BK, NT, B·H) 全并行无串行依赖; H20 fla bwd 走 tilelang (GCU 走 triton), 效率损失主要来自 tilelang 生成代码 + [64,64] 小 tile dot; GCU triton 实测 232.7µs (dolphin L2E64 参考)"
+  precision:
+    sensitive: true
+    ulp: {fp16: 2, bf16: 2, fp32: 0}
+    accumulation: fp32
+    risk_ops: [matmul_accumulation, decay_gating_exp]
+
+op::GDN_RecurrentFwd:
+  description: "GDN decode 串行递推核 (fla fused_recurrent.py fused_recurrent_gated_delta_rule_fwd_kernel;
+    sglang decode 腿 fused_recurrent_gated_delta_rule_packed_decode 同源): per token per v-head
+    状态 S[K,V] 寄存器驻留, 串行 T 步: S *= exp(g); v' = β·(v − S^T k); S += k ⊗ v'; o = S^T q。
+    GVA (q36: HK=16, HV=32): q/k 经 i_h = i_hv//(HV/HK) 映射共享读, 状态 per v-head。"
+  category: gdn_linear_attention
+  trace_refs: ["triton::fused_recurrent_gated_delta_rule_packed_decode_kernel",
+               "sglang_fla::fused_recurrent_gated_delta_rule_packed_decode"]
+  inputs:
+    - {name: q, role: activation, shape: [B, T, HK, K]}
+    - {name: k, role: activation, shape: [B, T, HK, K]}
+    - {name: v, role: activation, shape: [B, T, HV, V]}
+    - {name: g, role: activation, shape: [B, T, HV]}
+    - {name: beta, role: activation, shape: [B, T, HV]}
+    - {name: h0, role: activation, shape: [B, HV, K, V]}
+  outputs:
+    - {name: o, shape: [B, T, HV, V]}
+    - {name: ht, shape: [B, HV, K, V]}
+  bindings:
+    B: "input[0][-4]"
+    T: "input[0][-3]"
+    HK: "input[0][-2]"
+    K: "input[0][-1]"
+    HV: "input[2][-2]"
+    V: "input[2][-1]"
+  compute:
+    pattern: recurrent_gated_delta_rule
+    flops_structure:
+      1D: ["decay S *= exp(g): B·T·HV·K·V", "S^T k 归约: 2·B·T·HV·K·V",
+           "外积 S += k⊗v': 2·B·T·HV·K·V", "输出 o = S^T q: 2·B·T·HV·K·V",
+           "β/门控标量: ~B·T·HV·V"]
+      SFU: ["exp(g): B·T·HV", "q/k l2norm rsqrt (USE_QK_L2NORM_IN_KERNEL): 2·B·T·HK"]
+    total_flops_hint: "1D = 8·B·T·HV·K·V = 8.4 MFLOPs @ q36 decode bs=2 (B=2,T=1,HV=32,K=V=128);
+      io 主导 (状态 2·B·HV·K·V = 2.1M el = 4.2MB bf16)。H20 实测 6.4µs (launch/串行 bound,
+      ub floor 2µs → x≈3.2 超带属预期, R6 串行递推族); GCU L600 32.1-34.6µs (x≈2.5 vs
+      13µs launch floor, 同族串行+低占用, grid 仅 B·HV=64 program)"
+    io_explanation: "状态 h0 读 + ht 写 (元素当量随状态 dtype — fp32/bf16 双 flavor,
+      mt-01e7e393f88c ①: fp32 flavor 4·B·HV·K·V, 各 2× 宽, fla 原生语义
+      (fused_recurrent.py final_state dtype=torch.float32 源码实证, H20 默认部署);
+      bf16 flavor 2·B·HV·K·V, P76 GCU 生产 mamba_ssm_dtype=bfloat16
+      (server_args_P76_65.txt, 状态池 32.21GB/step); 状态 dtype 是部署配置语义
+      (同 KV cache dtype), 由 run-conf feature.mamba_state_bpe 驱动
+      (4=fp32 缺省 / 2=bf16, module.py 透传 + base.py GDN 状态族选择性注入),
+      语义面不写死单一 flavor — q35rl bf16 状态曾未过累积误差门, 配置化
+      而非换默认; decode T 小时状态项主导) + 每 token 激活
+      q,k (2·HK·K) + v,o (2·HV·V) + g,β (2·HV)"
+    applicability: "任意 T (varlen packed decode: T=Σ各 seq token 数); STATE_V_FIRST=False
+      主路径; USE_G=True (标量 decay per v-head); fla 0.5.x fused_recurrent.py L30-180"
+  precision:
+    sensitive: true
+    ulp: {fp16: 2, bf16: 2, fp32: 0}
+    accumulation: fp32
+    risk_ops: [decay_gating_exp, state_accumulation]
+
+op::DSAScoreRecompute:
+  description: "DSA sparse attention score 重算 (cudnn DSA sparse_attn_score_recompute_kernel, megatron dsa_kernels.py _compute_attn_target): DSA indexer KL-loss 的 target 监督信号重算 — 对每 head-row 的 topk-512 选中 compressed-KV 行 gather, scores = softmax_scale·q·k_gathered^T (lse-corrected), target = 分块 softmax 归一; 供 sparse_loss>0 时的 KL(target‖predict) 梯度路径使用"
+  category: dsa_indexer
+  subcategory: score_recompute
+  trace_refs: ["DSA::sparse_attn_score_recompute_wrapper", "cudnn.DSA::sparse_attn_score_recompute_wrapper"]
+  inputs:
+    - {name: q, role: activation, shape: [B, N, H, D]}
+    - {name: k_compressed, role: activation, shape: [B, Dc]}
+    - {name: lse, role: activation, shape: [B, N, H]}
+    - {name: topk_idx, role: activation, shape: [B, N, TopK]}
+  outputs:
+    - {name: target, shape: [B, N, H, TopK]}
+  bindings:
+    B: "input[0][-4]"
+    N: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    Dc: "input[1][-1]"
+    TopK: "input[3][-1]"
+  compute:
+    pattern: topk_gather_attention_softmax
+    flops_structure:
+      2D: ["QK^T (gathered topk rows): 2·N·H·TopK·D", "softmax-weighted target read/normalize: 2·N·H·TopK·D"]
+      1D: ["lse correction + scale: ~3·N·H·TopK"]
+      SFU: ["exp(lse-corrected) per topk elem: N·H·TopK"]
+    total_flops_hint: "2D = 4·TopK·D per head-row × N·H rows = 274.9 GFLOPs @ B=1,N=4096,H=64,D=512,TopK=512 (dsv4 L4E64 S281); H20 实测 p50=1317.4µs → 2D 有效 20.9% (topk gather 随机访存 + softmax 链), GCU 1737.8µs → 26.3%"
+    io_explanation: "读 q (134.2M elems) + k gather (每 row TopK 个 D-vec bf16 = 1073.7M elems, 块内有 L2 复用但 kernel 按行 gather) + lse/topk_idx (~3.1M) + 写 target f32 (537MB); ≈ 2.95GB @ L4E64"
+    io_pattern: gather_scatter
+    io_pattern_reason: "topk 索引 gather 为随机访存主导; 同 MoEUnpermute/ApplyExpertBias gather_scatter 约定"
+    applicability: "TopK=512 (index_topk), D=512 (Dc compressed), sparse_loss>0; cudnn-frontend DSA namespace; mapping 单输入 q (TopK/D 维度不入 schema, 由系数承载)"
+  precision:
+    sensitive: false
+    accumulation: fp32
+    risk_ops: [softmax_lse_correction]
+
+op::DSADenseScoreRecompute:
+  description: "DSA dense attention score 重算 (cudnn 1.25.0 DSANamespace dense_attn_score_recompute, DenseScoreRecomputeSm90 3-WG CuTe kernel — 82-0728 容器源码实证, t-ef2aecabc378 簇A): indexer KL-loss 的 dense target 重算 — P[b,q,h,t] = exp(scale·q·k^T − lse[b,q,h]) 后 head-reduce S[b,q,t] = Σ_h P, denom = Σ_t S (L1-norm)。ratio=1 bottom-right 窗口饱和: window(i) = clamp(S_kv−S+i+1, 0, S_kv), S>S_kv 时 Σwindow 饱和 S_kv²/2 与 S 无关 (前 S−S_kv 个 query 行零窗口整块跳过, 矩形口径高估 2.2-11x); M 维 = 64 GQA heads 打包 (m_block = 单 query token, MQA 共享 KV 每 m_block 重读), q 全量读 + lse transpose + out (B,S,S_kv) f32 预清零写为逐 token IO 地板"
+  category: dsa_indexer
+  subcategory: score_recompute
+  trace_refs: ["DSA::dense_attn_score_recompute_wrapper", "cudnn.DSA::dense_attn_score_recompute_wrapper"]
+  inputs:
+    - {name: q, role: activation, shape: [B, S, H, D]}
+    - {name: k, role: activation, shape: [B, S_kv, 1, D]}
+    - {name: lse, role: activation, shape: [B, S, H]}
+  outputs:
+    - {name: scores, shape: [B, S, S_kv]}
+    - {name: l1norm_denom, shape: [B, S]}
+  bindings:
+    B: "input[0][-4]"
+    S: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    S_kv: "input[1][-3]"
+  compute:
+    pattern: window_saturation_attention
+    flops_structure:
+      2D: ["QK^T 窗口内: 2·W·H·D (W = Σ clamp(S_kv−S+i+1, 0, S_kv), tile-64 填充 W_t)", "head-reduce 累加链: ~2·W·H"]
+      1D: ["lse correction + scale: ~3·W·H"]
+      SFU: ["exp2(lse-corrected) per 窗口元素: W·H"]
+    total_flops_hint: "S>S_kv 时 W 饱和 S_kv²/2 (与 S 无关) — GEMM flops 2·W·H·D; anchor S=4096/S_kv=1024/H=64/D=512: 34.4 GFLOP, H20 实测 414.24µs → 窗口项实为 KV 重读带宽当量 (~2.2TB/s) 非 flops 主导; S≤S_kv 时 W = S·S_kv−S²/2+S/2"
+    io_explanation: "q 全量读 S·H·D·2B (空窗口 m_block 也读) + KV 窗口重读 W_t·D·2B (L2 可缓存但实测当量 ~2.2TB/s) + lse transpose 预处理 r+w S·H·8B + out (B,S,S_kv) f32 预清零写 S·S_kv·4B + denom S·4B"
+    io_pattern: gather_scatter
+    io_pattern_reason: "KV 逐 m_block 窗口重读 + 空窗口行 out 零填充写; S>S_kv 区间 q 顺序读主导斜率 (实测 0.0287µs/token ≈ 68KB/token @ ~2.4TB/s)"
+    applicability: "D=512 (BSHD), H∈{32,64} (WGMMA M-mode 恰 64: H=32 半 M 慢路径, GCU 移植路径实测 ×4.0), B=1; cudnn-frontend ≥1.25.0 sm90 3-WG; GCU 移植实现无窗口饱和 (矩形口径, trace 基础映射 op::AttnFwd causal 勿改); S=1/H=4096 退化 shape 不在覆盖域; sweep 精确口径由 op_theory_backfill DSA dense 结构路由承载 (basic/DSA.yaml flat 系数仅 anchor)"
+  precision:
+    sensitive: false
+    accumulation: fp32
+    risk_ops: [softmax_lse_correction]
+
+op::DSAFwd:
+  description: "DSA indexer forward (cudnn DSA indexer_forward_wrapper, megatron dsa_kernels.py): lightweight indexer 打分 — q [B,S,H,Dk] 逐 head 与 compressed k [B,S_kv,1,Dk] 做 QK^T (GQA: k 单头跨 H 共享), 乘 index weight w [B,S,H] 后供 topk 选择; S×D×topk 语义: flops ∝ S·H·S_kv·Dk (QK^T GEMM 族)"
+  category: dsa_indexer
+  subcategory: indexer_forward
+  trace_refs: ["DSA::indexer_forward_wrapper", "cudnn.DSA::indexer_forward_wrapper", "DSA::sparse_indexer_score_recompute_wrapper", "DSA::dense_indexer_score_recompute_wrapper"]
+  inputs:
+    - {name: q, role: activation, shape: [B, S, H, Dk]}
+    - {name: k_compressed, role: activation, shape: [B, S_kv, 1, Dk]}
+    - {name: w, role: activation, shape: [B, S, H]}
+  outputs:
+    - {name: scores, shape: [B, S, H, S_kv]}
+  bindings:
+    B: "input[0][-4]"
+    S: "input[0][-3]"
+    H: "input[0][-2]"
+    Dk: "input[0][-1]"
+    S_kv: "input[1][-3]"
+  compute:
+    pattern: batched_qk_gemm
+    flops_structure:
+      2D: ["QK^T (per-head, k 单头共享): 2·B·H·S·S_kv·Dk"]
+      1D: ["w 门控乘: B·S·H"]
+      SFU: ["scale/rsqrt 链: ~B·S·H"]
+    total_flops_hint: "2D = 2·H·S·S_kv·Dk = 17.2 GFLOPs @ B=1,S=1024,S_kv=1024,H=64,Dk=128; H20 semfill-v2 实测 147µs → bmm 等价 roofline ratio 1.04 (2026-10-08, 16 行 sweep ratio 0.51-1.04)"
+    io_explanation: "读 q (S·H·Dk) + k (S_kv·Dk, L2 跨头复用) + w (~S·H) + 写 scores (S·H·S_kv 仅 topk 物化, fused kernel 不落盘全量)"
+    equivalence: "bmm [H,S,Dk]×[H,Dk,S_kv] 同数学 (S_kv 全量精确); flat 系数口径 anchor S_kv=1024 (basic/DSA.yaml), S_kv 偏离 anchor 时由 op_theory_backfill DSA_EQUIV 路由 bmm 等价"
+    applicability: "Dk=128 (indexer), ratio=S_q/S_kv≤4 (bottom-right causal); cudnn-frontend DSA namespace"
+  precision:
+    sensitive: false
+    accumulation: fp32
+    risk_ops: []
+
+op::DSABwd:
+  description: "DSA indexer backward (cudnn DSA indexer_backward_wrapper / dense_indexer_backward_wrapper): indexer 打分的梯度 — 7-input 结构 (r18 re-key, lead 裁 r51 采信): grad KL 链 (attn_score/attn_l1norm/index_score/index_lse) → GEMM 链 dQ = dScores·K + w 链, dK = dScores^T·(q·w); sparse 变体 6 tensor (topk_indices 替 l1/lse 对), dense 变体全 KV"
+  category: dsa_indexer
+  subcategory: indexer_backward
+  trace_refs: ["DSA::indexer_backward_wrapper", "cudnn.DSA::indexer_backward_wrapper", "DSA::dense_indexer_backward_wrapper", "cudnn.DSA::dense_indexer_backward_wrapper"]
+  inputs:
+    - {name: index_q, role: activation, shape: [B, S, H, Dk], dtype: bf16}
+    - {name: weights, role: activation, shape: [B, S, H], dtype: bf16}
+    - {name: index_k, role: activation, shape: [B, S_kv, Dk], dtype: bf16}
+    - {name: attn_score, role: grad_output, shape: [B, S, S_kv], dtype: fp32}
+    - {name: attn_l1norm, role: activation, shape: [B, S], dtype: fp32}
+    - {name: index_score, role: activation, shape: [B, S, S_kv], dtype: fp32}
+    - {name: index_lse, role: activation, shape: [B, S], dtype: fp32}
+  outputs:
+    - {name: grad_q, shape: [B, S, H, Dk], dtype: bf16}
+    - {name: grad_weights, shape: [B, S, H], dtype: bf16}
+    - {name: grad_k, shape: [B, S_kv, Dk], dtype: bf16}
+  bindings:
+    B: "input[0][-4]"
+    S: "input[0][-3]"
+    H: "input[0][-2]"
+    Dk: "input[0][-1]"
+    S_kv: "input[2][-2]"
+    TopK: "input[3][-1]"
+  compute:
+    pattern: batched_qk_gemm
+    flops_structure:
+      2D: ["QK^T score 重算 (topk rows): 2·B·H·S·TopK·Dk", "dQ = dScores·K_topk: 2·B·H·S·TopK·Dk", "dK (scatter, topk rows): 2·B·H·S·TopK·Dk"]
+      1D: ["w/sm_scale 链: ~4·B·S·H·TopK"]
+      SFU: ["softmax bwd exp 链: B·S·H·TopK"]
+    total_flops_hint: "2D = 3×2·B·H·S·TopK·Dk (score 重算 + dQ + dK 三组 topk GEMM); semfill-v2 H20 6 行 bmm 等价 [H,S,Dk]×[H,Dk,TopK]×3 ratio 1.2-1.9 (2026-10-08); dense 变体: 1.25.0 三 kernel 链 (r18 源码核证) — K1 score-grad PyTorch 组合链 (全矩形 N=B·S·S_kv fp32 IO) + K2 CuTe 3-WG 窗口 GEMM (bottom-right q_start=S_kv·ratio−S_q, col_limit=clamp((q_start+q+1)//ratio,0,S_kv), 每 k-block block_I=128 三组 GEMM 各 2·H·D·I — 无 score 重算 GEMM, 乘数 3 非 4) + K3 dk_convert; 结构模型 T=a·N+b·W_blk+floor @H20SXM (a=7.11e-5µs/elem, b=0.060µs/block, floor=393.8µs, 10 行 ratio 0.95-1.09, op_theory_backfill _dsa_dense_indexer_backward 路由承载)"
+    io_explanation: "sparse 变体: 读 q/weights/k/attn_score/index_score/topk_indices + 写 grad_q/grad_k ≈ 2× fwd io; dense 变体 (1.25.0): K1 torch 链全矩形 fp32 IO (~141B/elem 当量: masked_fill/softmax/div/clamp/sum/mul/sub/copy_ ~17 kernel) + K2 q/k bf16 读 + dK cp.reduce.async.bulk (L2 吸收) + dK_f32 zeros/convert; l1norm/lse 输入在 1.25.0 torch 链中未消费 (softmax 从 raw score 重算)"
+    equivalence: "sparse 变体 bmm [H,S,Dk]×[H,Dk,TopK] ×3 (attn_score 末维=TopK); dense 变体 (1.25.0) 窗口 3-GEMM W_blk 块 × 2·H·D·block_I + torch 链 N 项 (flat 系数 anchor TopK=512, basic/DSA.yaml; 精确口径 op_theory_backfill DSA_EQUIV/结构路由)"
+    applicability: "Dk=128, TopK=512 (sparse); dense 变体结构模型域: H20SXM + cudnn-frontend 1.25.0 sm90 + B=1/H=64/Dk=128/ratio=4/block_I=128/S_q≥1024/S_kv≥256 (2026-10-28 r18, 82 批 10 行校准); 1.26.0 起语义分叉 (融合 score-grad CuTe 核 + q_causal_offset) 需重校准; H100PCIE/GCU400 dense 行无锚诚实回落 DSA_EQUIV bmm 口径"
+  precision:
+    sensitive: false
+    accumulation: fp32
+    risk_ops: []
+
+op::DSATopK:
+  description: "DSA indexer top-K (cudnn DSA indexer_top_k_wrapper, TRT-LLM radix top-K): values [S,S_kv] f32 行向 top-K 选择 (TopK=512 线上), seq_lens [S] 变长对齐; radix 桶排多 pass: histogram 全量读 + bucket refine 读 + idx/val 写"
+  category: dsa_indexer
+  subcategory: topk_select
+  trace_refs: ["DSA::indexer_top_k_wrapper", "cudnn.DSA::indexer_top_k_wrapper"]
+  inputs:
+    - {name: values, role: activation, shape: [S, S_kv]}
+    - {name: seq_lens, role: activation, shape: [S]}
+  outputs:
+    - {name: topk_idx, shape: [S, TopK]}
+  bindings:
+    S: "input[0][-2]"
+    S_kv: "input[0][-1]"
+    TopK: "output[0][-1] (参数承载, 线上 512)"
+  compute:
+    pattern: radix_topk_select
+    flops_structure:
+      SFU: ["compare/select 链: ~1 per value elem"]
+    total_flops_hint: "SFU = S·S_kv; H20 semfill-v2 15 行实测校准 io=12 (source 3-pass 下限 12B/elem, 实测 ≈24B 当量 — 多级 histogram + gather), S_kv≥512 行 ratio 0.4-1.0 (2026-10-08)"
+    io_explanation: "histogram 多级读 + bucket refine 读 + idx/val 写 (i32/f32) + gather ≈ 24B per value-elem (H20 校准) = io 12 (f16 2B 元素单位); 与 aten::topk (io=2, bitonic 单 pass) 区分"
+    applicability: "TopK=512, f32 values; 大 K radix 场景; next_n=1, return_val=False 线上缺省; S_kv≥TopK (退化行 launch 主导不覆盖)"
+  precision:
+    sensitive: false
+    bitmatch: true
+    risk_ops: []
+
+op::MLASparseFwd:
+  description: "MLA sparse prefill forward (DSA sparse attention 前向, cudnn DSA): compressed KV latent [B,N,Dc] + rope → topk-512 选中行 gather 后 sparse attention (QK^T + PV over TopK rows); S×D×topk 语义: flops ∝ S·H·TopK·D"
+  category: dsa_attention
+  subcategory: sparse_attention_forward
+  trace_refs: ["flash_mla::sparse_prefill_fwd"]
+  inputs:
+    - {name: q, role: activation, shape: [B, N, H, D]}
+    - {name: kv_latent, role: activation, shape: [B, N, Dc]}
+    - {name: rope, role: activation, shape: [B, N, Dr]}
+  outputs:
+    - {name: out, shape: [B, N, H, Dv]}
+  bindings:
+    B: "input[0][-4]"
+    N: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    Dc: "input[1][-1]"
+  compute:
+    pattern: topk_gather_attention
+    flops_structure:
+      2D: ["QK^T (topk rows): 2·B·N·H·TopK·D", "PV (topk rows): 2·B·N·H·TopK·D"]
+      1D: ["softmax 归一: ~7·B·N·H·TopK"]
+      SFU: ["exp: B·N·H·TopK"]
+    total_flops_hint: "2D = 4·TopK·D per head-row × N·H = 274.9 GFLOPs @ B=1,N=4096,H=64,D=512,TopK=512 (与 op::DSAScoreRecompute 同量级)"
+    io_explanation: "读 q + kv gather (TopK 个 D-vec per row, 8× q-elem) + 写 out ≈ 10× q-elem (op::DSAScoreRecompute io=11 同族口径)"
+    io_pattern: gather_scatter
+    io_pattern_reason: "topk 索引 gather 随机访存主导"
+    applicability: "TopK=512, D=512 (Dc), dsv4 NSA prefill; flat 系数 anchor TopK=512 (basic/DSA.yaml 2D=2048 per q-elem); 轮十五·残差c per-HW 结构锚 t = floor + S·(α+β·TopK) — H100PCIE {5, 0.051, 3.20e-4} / H20 族 {24, 0.040, 9.55e-4} (mt-4a0b0cef9330, op_theory_backfill 结构路由承载 sweep, 139 行验证域内 ratio 0.61-1.26 全带)"
+  precision:
+    sensitive: true
+    ulp: {fp16: 4, bf16: 4, fp32: 1}
+    accumulation: fp32
+    risk_ops: [softmax, matmul_accumulation]
+
+op::MLASparseBwd:
+  description: "MLA sparse prefill backward (DSA sparse attention 反向, cudnn DSA sparse_attention_backward_wrapper): grad_out → grad_q + grad_latent — FA2-bwd 同构 5 GEMM 族 (QK^T recompute / dP / dV / dQ / dK) over topk-512 rows ≈ 2× fwd 2-GEMM 规模 + softmax bwd"
+  category: dsa_attention
+  subcategory: sparse_attention_backward
+  trace_refs: ["DSA::sparse_attention_backward_wrapper", "cudnn.DSA::sparse_attention_backward_wrapper"]
+  inputs:
+    - {name: q, role: activation, shape: [S, H, D]}
+    - {name: kv, role: activation, shape: [S, Dc]}
+    - {name: out, role: activation, shape: [S, H, D]}
+    - {name: dout, role: grad_output, shape: [S, H, D]}
+    - {name: lse, role: activation, shape: [S, H]}
+    - {name: topk_idxs, role: activation, shape: [S, TopK]}
+  outputs:
+    - {name: grad_q, shape: [S, H, D]}
+    - {name: grad_kv, shape: [S, Dc]}
+  bindings:
+    S: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    TopK: "input[5][-1]"
+  compute:
+    pattern: topk_gather_attention_backward
+    flops_structure:
+      2D: ["5 GEMM 族 (QK^T recompute/dP/dV/dQ/dK): 5×2·S·H·TopK·D ≈ 2× fwd 2-GEMM"]
+      1D: ["softmax bwd: ~7·S·H·TopK"]
+      SFU: ["exp: S·H·TopK"]
+    total_flops_hint: "2D = 2× fwd = 8·TopK·D per head-row × S·H = 549.8 GFLOPs @ S=4096,H=64,D=512,TopK=512; H20 semfill-v2 实测 2190.7µs → flat 2D=4096 per q-elem 口径 ratio 0.58-0.65 (8 行, 2026-10-08)"
+    io_explanation: "读 q/kv/out/dout/lse/sink/topk_idxs + 写 grad_q/grad_kv ≈ 2× fwd io ≈ 12× q-elem (含 topk gather)"
+    io_pattern: gather_scatter
+    io_pattern_reason: "topk 索引 gather 随机访存主导; 与 MoEUnpermute 同约定"
+    applicability: "TopK=512, D=512, q/kv/out/dout [S,H,512] bf16 + lse [S,H] f32 签名 (cudnn DSA); flat 系数 anchor TopK=512 (basic/DSA.yaml 2D=4096 per q-elem)"
+  precision:
+    sensitive: true
+    ulp: {fp16: 4, bf16: 4, fp32: 1}
+    accumulation: fp32
+    risk_ops: [softmax, matmul_accumulation]
+
+# ═══ PD-4 图② master GDN fusion 语义定义 (mt-ea7eeb8051a2, main@66197eddf) ═══
+# 语义源: megatron/core/fusions/fused_pre_gated_delta_rule.py (1713 行 blob,
+# kernels 93-815) + fusions/fused_gated_norm.py (275 行, kernels 30/77)。
+# 系数 = 吸收链源码级组合推导 (非实测锚定 — 禁拟合纪律; H20 master trace
+# 采集腿落地后走 q36_gate v2 对齐)。conf/basic/1D.yaml 同名条目为运行时系数。
+
+op::GDNFusedConvSiluProject:
+  description: "fused pre-GDR QK/V 双流 kernel (_conv_silu_project[_thd]_kernel): depthwise causal conv1d + silu; QK 流加 l2norm + head repeat (Hv/Hk) + silu_qk_save (SAVE_SILU, bwd 免重算); V 流 REPEAT=1 无 save/l2"
+  category: gdn_linear_attention
+  subcategory: fused_pre_gdn
+  trace_refs: ["triton::_conv_silu_project_kernel", "triton::_conv_silu_project_thd_kernel"]
+  inputs:
+    - {name: qkvzba_ch, role: activation, shape: [B, T, "D"]}
+    - {name: weight, role: weight, shape: [D, W]}
+    - {name: bias, role: weight, shape: [D], optional: true}
+  outputs:
+    - {name: out, shape: [B, T, 2, Hv, Dk]}
+    - {name: silu_save, shape: [B, T, D], optional: true}
+  bindings:
+    B: "input[0][-3]"
+    T: "input[0][-2]"
+    D: "input[0][-1]"
+    N: "output[0].size"
+  compute:
+    pattern: conv_activation_projection
+    flops_structure:
+      1D: ["conv MAC: 2·W per in-elem (W=4)", "silu: 1 per in-elem", "l2norm (QK): ~3 per qk-elem", "repeat (QK): ~1 per out-elem"]
+      SFU: ["silu sigmoid: 1 per in-elem", "l2norm rsqrt: per head (可忽略)"]
+    io_explanation: "io = 2×out-elem (双流几何): QK read 2Hk·Dk + save 2Hk·Dk + write 2Hv·Dk = 2·2Hv·Dk @ Hv=2Hk; V read Hv·Dv + write Hv·Dv = 2·out; 一般几何 QK 系数 = 1 + 2Hk/Hv"
+    io_pattern: strided
+    io_pattern_reason: "qkvzba 通道段 strided 直读 (免 split host 拷贝, 与 strided view gate 同族); H20 有效带宽口径候 trace 腿"
+    applicability: "q36 TP1: qkvzba [s,b,12352] 通道序 [q,k,v,z,beta,alpha]; conv_dim 8192 (QK 4096 + V 4096); THD 变体 packed (cu_seqlens int32, batch=1); flops io 主导 (摊 8/out, QK/V 同系数)"
+  precision:
+    sensitive: false
+    bitmatch: false
+
+op::GDNComputeGBetaBwd:
+  description: "_g_beta_backward_kernel: g/beta 反传 — d_alpha = d_g·(-exp(A_log)·sigmoid(alpha+dt_bias)), d_beta_raw = d_beta·sig·(1-sig); 写 d_qkvzba alpha/beta 片 + d_A_log/d_dt_bias 参数梯度"
+  category: gdn_linear_attention
+  subcategory: gdn_gate
+  trace_refs: ["triton::_g_beta_backward_kernel"]
+  inputs:
+    - {name: qkvzba, role: activation, shape: [B, S, C]}
+    - {name: A_log, role: weight, shape: [Hv]}
+    - {name: dt_bias, role: weight, shape: [Hv]}
+    - {name: d_g, role: grad_output, shape: [B, S, Hv]}
+    - {name: d_beta, role: grad_output, shape: [B, S, Hv]}
+  outputs:
+    - {name: d_qkvzba, shape: [B, S, C]}
+    - {name: d_A_log, shape: [Hv]}
+    - {name: d_dt_bias, shape: [Hv]}
+  bindings:
+    B: "input[0][-3]"
+    S: "input[0][-2]"
+    H: "input[3][-1]"
+    N: "input[3].size"
+  compute:
+    pattern: elementwise
+    flops_structure:
+      1D: ["softplus bwd (exp·sigmoid·mul): ~4", "sigmoid bwd (sig·(1-sig)·mul): ~2"]
+      SFU: ["sigmoid: 1", "exp: 1"]
+    io_explanation: "读 d_g + d_beta + alpha/beta 通道 (strided) + 写 d_alpha/d_beta 片 = 6 per (s,h) elem"
+  precision:
+    sensitive: false
+    bitmatch: false
+
+op::GDNQKL2NormRepeatBwd:
+  description: "_qk_l2norm_repeat_backward_kernel: Q/K l2norm + REPEAT 头广播 + silu 反传合并 — 读 dq/dk [B,S,2,Hv,Dk] + silu_qk_save → 写 d_silu (conv 出口梯度)"
+  category: gdn_linear_attention
+  subcategory: fused_pre_gdn
+  trace_refs: ["triton::_qk_l2norm_repeat_backward_kernel"]
+  inputs:
+    - {name: dq, role: grad_output, shape: [B, S, 2, Hv, Dk]}
+    - {name: dk, role: grad_output, shape: [B, S, 2, Hv, Dk]}
+    - {name: silu_save, role: activation, shape: [B, S, "2Hk·Dk"]}
+  outputs:
+    - {name: d_silu, shape: [B, S, "2Hk·Dk"]}
+  bindings:
+    B: "input[0][-5]"
+    S: "input[0][-4]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    N: "input[0].size"
+  compute:
+    pattern: elementwise
+    flops_structure:
+      1D: ["l2norm bwd (外积 Jacobian): ~4 per out-elem", "repeat 归约: ~1", "silu bwd: ~3"]
+      SFU: ["sigmoid (silu bwd): 1", "rsqrt (l2norm): per head 可忽略"]
+    io_explanation: "io = 2×out-elem: dq/dk 读 = out (2Hv·Dk), silu 读 + d_silu 写 = 2·2Hk·Dk = out @ Hv=2Hk"
+  precision:
+    sensitive: false
+    bitmatch: false
+
+op::GDNVLayoutToConv:
+  description: "_v_layout_to_conv_kernel: dv [b,s,Hv,Dv] → conv bwd 通道布局 (b, conv_dim, s) V 通道片 — 纯布局搬运"
+  category: gdn_linear_attention
+  subcategory: layout_conversion
+  trace_refs: ["triton::_v_layout_to_conv_kernel"]
+  inputs:
+    - {name: dv, role: grad_output, shape: [B, S, Hv, Dv]}
+  outputs:
+    - {name: d_silu_conv, shape: [B, "conv_dim", S]}
+  bindings:
+    B: "input[0][-4]"
+    S: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    N: "input[0].size"
+  compute:
+    pattern: elementwise
+    flops_structure:
+      1D: ["索引算术: ~1"]
+    io_explanation: "read + write = 2×elem"
+    io_pattern: strided
+  precision:
+    sensitive: false
+    bitmatch: false
+
+op::GDNZLayoutToQkvzba:
+  description: "_z_layout_to_qkvzba_kernel: dgate (Z 通道 strided view 梯度 [b,s,Hv,Dv]) → d_qkvzba Z 通道片 (s,b,C 布局) 散写"
+  category: gdn_linear_attention
+  subcategory: layout_conversion
+  trace_refs: ["triton::_z_layout_to_qkvzba_kernel"]
+  inputs:
+    - {name: dgate, role: grad_output, shape: [B, S, Hv, Dv]}
+  outputs:
+    - {name: d_qkvzba, shape: [S, B, C]}
+  bindings:
+    B: "input[0][-4]"
+    S: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    N: "input[0].size"
+  compute:
+    pattern: elementwise
+    flops_structure:
+      1D: ["索引算术: ~1"]
+    io_explanation: "read + write = 2×elem"
+    io_pattern: strided
+  precision:
+    sensitive: false
+    bitmatch: false
+
+op::GatedNormFwd:
+  description: "gated_norm_fwd (fused_gated_norm.py:30): 输出 RMSNorm + SiLU 门控一步完成 — 吸收 unfused 对 (rmsnorm + silu(gate)·mul, dev gdn.py:870-879); activation-dtype RMSNorm 物化边界 + FP32 SiLU 门控乘 (TE 对齐口径)"
+  category: reduction
+  subcategory: norm
+  trace_refs: ["triton::gated_norm_fwd"]
+  inputs:
+    - {name: x, role: activation, shape: [M, H, D]}
+    - {name: gate, role: activation, shape: [M, H, D]}
+    - {name: weight, role: weight, shape: [D]}
+  outputs:
+    - {name: y, shape: [M, H, D]}
+    - {name: rstd, shape: [M]}
+  bindings:
+    M: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    N: "input[0].size"
+  compute:
+    pattern: reduction
+    flops_structure:
+      1D: ["rmsnorm (平方+求和+缩放+affine): 8", "silu: 1", "gate mul: 1"]
+      SFU: ["rsqrt: per row", "silu sigmoid: 1"]
+    io_explanation: "读 x + gate + weight, 写 y + rstd = 3×elem (unfused 对 2+2=4 — 融合省 1×elem 中间物化)"
+    applicability: "strided x/gate 可 (CP 重排头/多 batch 投影视图); ZERO_CENTERED (zcg) 变体; TP 下 dw 跨 rank 求和 (#7613)"
+  precision:
+    sensitive: true
+    ulp: {fp16: 4, bf16: 4, fp32: 1}
+    accumulation: fp32
+    risk_ops: [mean, rsqrt, sigmoid, multiplication]
+
+op::GatedNormBwd:
+  description: "gated_norm_bwd (fused_gated_norm.py:77): 上式反传 — dx + dgate + dw_partial (分块 [tile,D] 二段归约), 消费 fwd rstd"
+  category: reduction
+  subcategory: norm
+  trace_refs: ["triton::gated_norm_bwd"]
+  inputs:
+    - {name: x, role: activation, shape: [M, H, D]}
+    - {name: gate, role: activation, shape: [M, H, D]}
+    - {name: weight, role: weight, shape: [D]}
+    - {name: rstd, role: activation, shape: [M]}
+    - {name: dy, role: grad_output, shape: [M, H, D]}
+  outputs:
+    - {name: dx, shape: [M, H, D]}
+    - {name: dgate, shape: [M, H, D]}
+    - {name: dw_partial, shape: [tile, D]}
+  bindings:
+    M: "input[0][-3]"
+    H: "input[0][-2]"
+    D: "input[0][-1]"
+    N: "input[0].size"
+  compute:
+    pattern: reduction
+    flops_structure:
+      1D: ["rmsnorm bwd: ~10", "silu bwd: ~2", "gate mul bwd: 2"]
+      SFU: ["sigmoid (silu bwd): 1", "rsqrt 相关: 1"]
+    io_explanation: "读 dy + x + rstd + gate + weight, 写 dx + dgate + dw_partial = 5×elem"
+    applicability: "仅一阶 autograd (fused_gated_norm 契约); dw 二段归约 partial[tile,D]"
+  precision:
+    sensitive: true
+    ulp: {fp16: 5, bf16: 5, fp32: 1}
+    accumulation: fp32
+    risk_ops: [mean, rsqrt, sigmoid, multiplication]

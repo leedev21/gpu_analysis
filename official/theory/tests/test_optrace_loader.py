@@ -3,8 +3,8 @@ from theory.core.loaders import loader
 from theory.core import Op
 
 
-# @pytest.mark.parametrize("path", ["../../training/trace/model/deepseek_v3_training.graph"])
-@pytest.mark.parametrize("path", ["../data/torchtitan_qwen3_8B/pt0/1_1.trace"])
+# @pytest.mark.parametrize("path", ["readout/trace/mode/deepseek_v3_training.trace"])
+@pytest.mark.parametrize("path", ["readout/trace/model/qwen3_8B_torchtitan_bf16_liger_kernel.trace"])
 def test_graphtrace_loader(
     path: str,
 ):

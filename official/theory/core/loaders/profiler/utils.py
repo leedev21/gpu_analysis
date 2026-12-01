@@ -38,6 +38,7 @@ def read_csv_all(file_path):
 
 
 def nsys_stats_report(sqlite_name, method, args, nsys_rep):
+    print('nsys_stats_report:', sqlite_name, method, args, nsys_rep)
     if not os.path.exists(args):
         if method == 'aten_op_list':
             method = os.path.join(os.path.dirname(__file__), f'{method}.py')
@@ -51,6 +52,7 @@ def nsys_stats_report(sqlite_name, method, args, nsys_rep):
                         f"-o {sqlite_name} "
                         f"{nsys_rep}")
         subprocess.Popen(create_sqlite, shell=True,).wait()
+    print('nsys_stats_report done!')
 
 
 class Sqlite():
@@ -272,3 +274,67 @@ class Sqlite():
         # for row in rows:
         #     print(row)
         return rows
+
+
+def merge_intervals(intervals):
+    """区间并集: [(start, end), ...] -> [[s, e], ...] (排序 + 线性合并, 不含空区间)。"""
+    merged = []
+    for s, e in sorted((p for p in intervals if p[1] > p[0])):
+        if merged and s <= merged[-1][1]:
+            if e > merged[-1][1]:
+                merged[-1][1] = e
+        else:
+            merged.append([s, e])
+    return merged
+
+
+def per_step_busy_gaps(boundaries, kernel_intervals, top_n=3):
+    """Per-step busy/gap 组装 — 训练 step 空泡与推理 decode 间隔的共用件。
+
+    busy = 步窗 [b_k, b_{k+1}) 内 kernel 区间并集; gap = period − busy;
+    top_gaps = 步窗内合并区间之间的最大空洞。单位随调用者 (chrome trace=us /
+    vpd=ns), boundaries 与 kernel_intervals 须同单位; 末步无右边界时
+    period/gap 为 None。
+    返回 {'per_step': [{step, start_ns, period_ns, busy_ns, gap_ns,
+    busy_ratio, top_gaps_ns}], 'summary': {<key>_median}}。
+    """
+    import bisect
+    import statistics
+
+    merged = merge_intervals(kernel_intervals)
+    starts = [m[0] for m in merged]
+    per_step = []
+    for k, lo in enumerate(boundaries):
+        hi = boundaries[k + 1] if k + 1 < len(boundaries) else None
+        i = max(bisect.bisect_right(starts, lo) - 1, 0)
+        busy = 0
+        prev_end = lo
+        gaps = []
+        while i < len(merged) and (hi is None or merged[i][0] < hi):
+            s, e = merged[i]
+            s = max(s, lo)
+            if hi is not None:
+                e = min(e, hi)
+            if e <= s:
+                i += 1
+                continue
+            if s > prev_end:
+                gaps.append(s - prev_end)
+            busy += e - s
+            prev_end = max(prev_end, e)
+            i += 1
+        period = (hi - lo) if hi is not None else None
+        per_step.append({
+            'step': k,
+            'start_ns': lo,
+            'period_ns': period,
+            'busy_ns': busy,
+            'gap_ns': (period - busy) if period is not None else None,
+            'busy_ratio': (busy / period) if period else None,
+            'top_gaps_ns': sorted(gaps, reverse=True)[:top_n],
+        })
+    summary = {}
+    for key in ('period_ns', 'busy_ns', 'gap_ns', 'busy_ratio'):
+        vals = [r[key] for r in per_step if r[key] is not None]
+        summary[key + '_median'] = statistics.median(vals) if vals else None
+    return {'per_step': per_step, 'summary': summary}

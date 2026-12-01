@@ -2,17 +2,19 @@ from theory.core.common.model import Model
 from theory.core.common.runner import RunnerBase
 from copy import deepcopy
 
+
 class Scheduler():
-    def __init__(self, obj_name, cfg=None, cfg_obj=None, hw_loader=None) -> None:
+    def __init__(self, obj_name, cfg=None, hw_loader=None) -> None:
         self.name = obj_name
-        self.cfg = cfg
-        self.obj = cfg_obj
-        if cfg_obj:
-            self.model_cfg = cfg_obj.model_cfg
-            self.training_cfg = cfg_obj.training_cfg
-            self.feature_cfg = cfg_obj.feature_cfg
-            self.n_device = cfg_obj.hw_cfg['n_device']
-            self.res = cfg_obj.res
+        print('cfg:', cfg)
+        self.cfg = cfg.user_cfg
+        self.obj = cfg
+        if self.obj:
+            self.model_cfg = self.obj.model_cfg
+            self.training_cfg = self.obj.training_cfg
+            self.feature_cfg = self.obj.feature_cfg
+            self.n_device = self.obj.hw_cfg['n_device']
+            self.res = self.obj.res
         self.hw_loader = hw_loader
         self.hw_object = self.hw_loader.get(self.obj.hw_cfg['hw'])
         self.model = None
@@ -35,7 +37,8 @@ class Scheduler():
                     return True
         return False
 
-    def create_schedule(self, modules, graph, create_by_conf):
+    def create_schedule(self, graph, create_by_conf):
+        modules = self.obj.run_cfg
         if self.obj['fusion']:
             self.runtime.init_fusion(graph)
         if self.check_config():
@@ -72,19 +75,19 @@ class Scheduler():
         else:
             modules, graph, create_by_conf = self.cfg_cache
             for cfg in self.run_list:
-                if 'hw' not in cfg:
+                hw_name = cfg.get('hw', cfg.get('hardware'))
+                if not hw_name:
                     this_hw_object = self.hw_object
+                elif isinstance(hw_name, str):
+                    this_hw_object = self.hw_loader.get(hw_name)
+                    cfg['hw'] = hw_name
                 else:
-                    if isinstance(cfg['hw'], str):
-                        this_hw_object = self.hw_loader.get(cfg['hw'])
-                    else:
-                        this_hw_object = self.hw_loader.get(cfg['hw']['name'])
-                        if cfg['hw']['cfg']:
-                            for attr in cfg['hw']['cfg']:
-                                print(attr, cfg['hw']['cfg'])
-                                for key in cfg['hw']['cfg'][attr]:
-                                    this_hw_object.config(attr, key, cfg['hw']['cfg'][attr][key])
-                        cfg['hw'] = cfg['hw']['name']
+                    this_hw_object = self.hw_loader.get(hw_name['name'])
+                    if hw_name['cfg']:
+                        for attr in hw_name['cfg']:
+                            for key in hw_name['cfg'][attr]:
+                                this_hw_object.config(attr, key, hw_name['cfg'][attr][key])
+                    cfg['hw'] = hw_name['name']
                 self.obj.update(cfg)
                 if not self.config_upper_bound:
                     this_hw_object.config('efficiency', 'upper_bound', False)

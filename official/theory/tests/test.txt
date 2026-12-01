@@ -1,0 +1,19 @@
+aten::scaled_dot_product_attention	2x32x4096x128	2x32x4096x128
+aten::scaled_dot_product_attention	1x32x8192x128	1x32x8192x128
+aten::scaled_dot_product_attention	2x32x8192x128	2x32x8192x128
+flash_attn::flash_attn.flash_attn_func	2x4096x32x128	2x4096x8x128
+flash_attn::flash_attn.flash_attn_func	1x8192x32x128	1x8192x8x128
+flash_attn::flash_attn.flash_attn_func	2x8192x32x128	2x8192x8x128
+flash_attn::flash_attn.flash_attn_varlen_func	65536x8x128	65536x8x128
+flash_attn::flash_attn.flash_attn_varlen_func	65536x4x128	65536x4x128
+aten::scaled_dot_product_attention	2x16x8192x128	2x16x8192x128
+flash_attn::flash_attn.flash_attn_func	2x8192x16x128	2x8192x8x128
+flash_attn::flash_attn.flash_attn_varlen_func	131072x2x128	131072x2x128
+flash_attn::flash_attn.flash_attn_func	2x8192x32x128	2x8192x4x128
+flash_attn::flash_attn.flash_attn_varlen_func	32768x4x128	32768x4x128
+flash_attn::flash_attn.flash_attn_varlen_func	131072x4x128	131072x4x128
+flash_attn::flash_attn.flash_attn_varlen_qkvpacked_func	65536x3x8x128	
+flash_attn::flash_attn.flash_attn_varlen_qkvpacked_func	65536x3x4x128	
+flash_attn::flash_attn.flash_attn_varlen_qkvpacked_func	131072x3x2x128	
+flash_attn::flash_attn.flash_attn_varlen_qkvpacked_func	32768x3x4x128	
+flash_attn::flash_attn.flash_attn_varlen_qkvpacked_func	131072x3x4x128	

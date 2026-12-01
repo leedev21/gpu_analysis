@@ -14,6 +14,8 @@ class Loader(LoaderBase):
     @staticmethod
     def get_op(ops):
         for line in ops[1:]:
+            if line[0].startswith(':'):
+                line[0] = line[0][1:]
             # 0: desp
             # 1: start
             # 2: duration
@@ -95,9 +97,9 @@ class Loader(LoaderBase):
             #     print(line)
         if  cfg['split_type'] == 'nvtx':
             self.objs[cfg['d']] = backend.load_nvtx(load_dict, nvtx_kern_sum,
-                                                 self.get_op(nvtx_proj_trace))
+                                                 self.get_op(nvtx_proj_trace), modules_split=cfg.get('modules'))
         else:
-            print(f'split_type: {cfg['split_type']} not support, only support kernel/nvtx')
+            print(f"split_type: {cfg['split_type']} not support, only support kernel/nvtx")
             exit(0)
         self.close()
         return self.objs

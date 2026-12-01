@@ -531,6 +531,11 @@ aten::gelu:
   type: std
   flops: 13
   io: 2
+aten::exp:
+  type: std
+  flops:
+    SFU: 1
+  io: 2
 aten::lt:
   type: std
   flops: 0
@@ -545,34 +550,38 @@ aten::layer_norm_backward:
     1D: 9
     SFU: 1
   io: 3
-customer::nvte_rmsnorm_fwd:
+customer::rmsnorm_fwd:
   type: customer
   flops:
     1D: 8
     SFU: 1
   io: 2
-customer::nvte_rmsnorm_bwd:
+customer::rmsnorm_bwd:
   type: customer
   flops:
     1D: 9
     SFU: 1
-  io: 2
+  io: 3
 customer::FusedRoPEFunc:
   type: customer
   flops: 16
   io: 2
+  io_pattern: strided
 customer::FusedRoPEFuncBackward:
   type: customer
   flops: 16
   io: 2
+  io_pattern: strided
 customer::fused_rope_forward:
   type: customer
   flops: 16
   io: 2
+  io_pattern: strided
 customer::fused_rope_backward:
   type: customer
   flops: 16
   io: 2
+  io_pattern: strided
 customer::FusedScaleMaskSoftmax:
   type: customer
   flops: 9
@@ -604,13 +613,13 @@ customer::FlashAttnVarlenFunc:
   flops:
     1D: 7
     SFU: 1
-  io: 0
+  io: 1
 customer::FlashAttnVarlenFuncBackward:
   type: customer
   flops:
     1D: 7
     SFU: 1
-  io: 0
+  io: 1
 customer::L2Norm:
   type: customer
   flops: 8
@@ -657,6 +666,12 @@ customer::flash_attn.flash_attn_func:
     1D: 7
     SFU: 1
   io: 1
+customer::flash_attn.flash_attn_varlen_func:
+  type: customer
+  flops:
+    1D: 7
+    SFU: 1
+  io: 1
 customer::flash_attn_func:
   type: customer
   flops:
@@ -664,6 +679,18 @@ customer::flash_attn_func:
     SFU: 1
   io: 1
 customer::flash_attn.flash_attn_qkvpacked_func:
+  type: customer
+  flops:
+    1D: 7
+    SFU: 1
+  io: 1
+customer::flash_attn.flash_attn_varlen_qkvpacked_func:
+  type: customer
+  flops:
+    1D: 7
+    SFU: 1
+  io: 1
+customer::flash_attn_interface.flash_attn_varlen_qkvpacked_func:
   type: customer
   flops:
     1D: 7
@@ -691,10 +718,12 @@ customer::fused_rotary_positional_embedding.forward:
   type: customer
   flops: 16
   io: 2
+  io_pattern: strided
 customer::fused_rotary_positional_embedding.backward:
   type: customer
   flops: 16
   io: 2
+  io_pattern: strided
 customer::amp_C.multi_tensor_adam:
   type: customer
   flops: 4
@@ -733,3 +762,232 @@ aten::div_:
   type: std
   split:
     - div
+aten::sin:
+  type: std
+  flops:
+    SFU: 1
+  io: 2
+aten::cos:
+  type: std
+  flops:
+    SFU: 1
+  io: 2
+# te_moe ops (MoE dispatch — bandwidth-bound DTE-like)
+torch.ops.te_moe::permute_mask_map_fwd:
+  type: customer
+  flops: 0
+  io: 2
+torch.ops.te_moe::permute_mask_map_bwd:
+  type: customer
+  flops: 0
+  io: 2
+torch.ops.te_moe::unpermute_mask_map_fwd:
+  type: customer
+  flops: 0
+  io: 2
+torch.ops.te_moe::unpermute_mask_map_bwd_no_probs:
+  type: customer
+  flops: 0
+  io: 2
+torch.ops.te_moe::chunk_sort_fwd:
+  type: customer
+  flops: 0
+  io: 2
+torch.ops.te_moe::chunk_sort_bwd:
+  type: customer
+  flops: 0
+  io: 2
+te::permute_mask_map_fwd_bwd:
+  type: customer
+  flops: 0
+  io: 2
+
+# FLA ops
+fla.modules.conv::causal_conv1d:
+  type: customer
+  flops: 8
+  io: 2
+fla.modules.l2norm::l2norm:
+  type: customer
+  flops: 8
+  io: 2
+
+# cuDNN DSA ops (sparse attention)
+cudnn.DSA::indexer_forward_wrapper:
+  type: customer
+  flops: 2
+  io: 3
+cudnn.DSA::indexer_backward_wrapper:
+  type: customer
+  flops: 4
+  io: 3
+cudnn.DSA::indexer_top_k_wrapper:
+  type: customer
+  flops: 130
+  io: 2
+cudnn.DSA::sparse_attention_backward_wrapper:
+  type: customer
+  flops: 4
+  io: 3
+cudnn.DSA::sparse_attn_score_recompute_wrapper:
+  type: customer
+  flops: 2
+  io: 3
+DSA::indexer_forward_wrapper:
+  type: customer
+  flops: 2
+  io: 3
+DSA::indexer_backward_wrapper:
+  type: customer
+  flops: 4
+  io: 3
+DSA::indexer_top_k_wrapper:
+  type: customer
+  flops: 130
+  io: 2
+DSA::sparse_attention_backward_wrapper:
+  type: customer
+  flops: 4
+  io: 3
+DSA::sparse_attn_score_recompute_wrapper:
+  type: customer
+  flops: 2
+  io: 3
+
+# Missing ops from transformer.yaml module definitions
+
+# aten::matmul (same as aten::mm — 2D GEMM)
+aten::matmul:
+  type: std
+  2D: True
+
+# aten::neg (elementwise negate — 1 flop per element, 2 IO)
+aten::neg:
+  type: customer
+  flops: 1
+  io: 2
+
+# kernel:: ops (framework — no compute, just memory ops)
+kernel::broadcast:
+  type: framework
+kernel::contiguous:
+  type: framework
+kernel::repeat:
+  type: framework
+
+# c10d:: communication ops (already in Comm.yaml basic config, but add to default for module path)
+c10d::all2all:
+  type: customer
+  flops: 0
+  io: 2
+c10d::allgather:
+  type: customer
+  flops: 0
+  io: 2
+c10d::allreduce:
+  type: customer
+  flops: 0
+  io: 2
+c10d::reduce_scatter:
+  type: customer
+  flops: 0
+  io: 2
+
+# TE RMSNorm (used in transformer.yaml RMSNorm te feature)
+te::nvte_rmsnorm_fwd:
+  type: customer
+  flops:
+    1D: 8
+    SFU: 1
+  io: 2
+te::nvte_rmsnorm_bwd:
+  type: customer
+  flops:
+    1D: 9
+    SFU: 1
+  io: 3
+
+# vllm::silu_and_mul (fused activation)
+vllm::silu_and_mul:
+  type: customer
+  flops: 14
+  io: 2
+
+# Module-path op aliases — explicit entries for te:: and vllm:: prefixed names
+# used in transformer.yaml module definitions. These ensure get_op_info() finds
+# the correct coefficients without relying on customer:: fallback.
+te::FlashAttnVarlenFunc:
+  type: customer
+  flops:
+    1D: 7
+    SFU: 1
+  io: 1
+te::FlashAttnVarlenFuncBackward:
+  type: customer
+  flops:
+    1D: 7
+    SFU: 1
+  io: 1
+te::FusedRoPEFunc:
+  type: customer
+  flops: 16
+  io: 2
+  io_pattern: strided
+te::FusedRoPEFuncBackward:
+  type: customer
+  flops: 16
+  io: 2
+  io_pattern: strided
+vllm::FlashAttnVarlenFunc:
+  type: customer
+  flops:
+    1D: 7
+    SFU: 1
+  io: 1
+vllm::fused_rope_forward:
+  type: customer
+  flops: 16
+  io: 2
+  io_pattern: strided
+apex::fused_rotary_positional_embedding.forward:
+  type: customer
+  flops: 16
+  io: 2
+  io_pattern: strided
+apex::fused_rotary_positional_embedding.backward:
+  type: customer
+  flops: 16
+  io: 2
+  io_pattern: strided
+
+# FLA ops (used in CodeEnv2.6 module definitions)
+customer::causal_conv1d:
+  type: customer
+  flops: 8
+  io: 2
+customer::l2norm:
+  type: customer
+  flops: 8
+  io: 2
+
+# te_moe ops (used in CodeEnv2.6 MoE dispatch modules)
+customer::permute_mask_map_fwd:
+  type: customer
+  flops: 0
+  io: 2
+customer::permute_mask_map_bwd:
+  type: customer
+  flops: 0
+  io: 2
+customer::unpermute_mask_map_fwd:
+  type: customer
+  flops: 0
+  io: 2
+customer::unpermute_mask_map_bwd:
+  type: customer
+  flops: 0
+  io: 2
+aten::sub_:
+  type: std
+  flops: 1
+  io: 3

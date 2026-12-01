@@ -1,20 +1,95 @@
-c10d::allgather_:
-  type: comm
-c10d::allreduce_:
-  type: comm
-c10d::reduce_scatter_tensor_coalesced_:
-  type: comm
+# Trace op → theory basic-op mapping (comm family)
+# Auto-merged from codeenv.yaml — do not duplicate keys across files.
+
 c10d::_allgather_base_:
+  # 签名 (output_tensor, input_tensor, group, async_op) 同 _reduce_scatter_base_:
+  # input 为 per-rank shard, output 为 gathered (G×shard)。曾误标 op::DTE
+  # (type: std) — 语义/shape 对齐按 copy 建模 (E-KRN-125)。
   type: comm
   basic: op::AllGather
-  mapping:
-    inputs: [1]
-    outputs: [0]
+  mapping: {'inputs': [1], 'outputs': [0]}
+
 c10d::_reduce_scatter_base_:
   type: comm
+  basic: op::ReduceScatter
+  mapping: {'inputs': [1], 'outputs': [0]}
+
+c10d::allgather_:
+  type: comm
+  basic: op::AllGather
+
 c10d::allgather_into_tensor_coalesced_:
   type: comm
+  basic: op::AllGather
+  mapping: {'inputs': [1], 'outputs': [0]}
+
+c10d::allreduce_:
+  type: comm
+  basic: op::AllReduce
+  mapping: {'inputs': [1], 'outputs': [0]}
+
+# sglang custom allreduce (M1b C15, 2026-11-13): q36 sglang 变体 TP>1 AR 条目
+sglang::custom_allreduce:
+  type: comm
+  basic: op::CustomAllReduce
+  mapping: {'inputs': [1], 'outputs': [0]}
+
+c10d::alltoall_base_:
+  type: comm
+  basic: op::AllToAll
+  mapping: {'inputs': [0, 1], 'outputs': []}
+
 c10d::barrier:
-  type: comm
+  basic: op::Base
+
 c10d::broadcast_:
+  basic: op::DTE
+
+c10d::recv_:
+  type: framework
+
+c10d::reduce_scatter_tensor_coalesced_:
   type: comm
+  basic: op::ReduceScatter
+  mapping: {'inputs': [1], 'outputs': [0]}
+
+c10d::send:
+  type: framework
+
+
+# CodeEnv2.5 c10d ops
+c10d::gather_:
+  type: comm
+  basic: op::AllGather
+
+# Module-path aliases
+c10d::all2all:
+  basic: op::Base
+c10d::allreduce:
+  basic: op::AllReduce
+c10d::allgather:
+  basic: op::AllGather
+c10d::reduce_scatter:
+  basic: op::ReduceScatter
+
+# torchrun gang 直连 collective (launcher eclass_bindings, 2026-10-07 semfill
+# 实测批, mt-def8d8d7ab96 回填补映射)。io 口径同 c10d 原生族: 输入张量 =
+# 本 rank shard (元素数, 无系数); G 经 run_op hw_cfg parallel 传入。
+_c10d_functional::all_gather_into_tensor:
+  # (input_tensor, world) — functional 直连, input 为 per-rank shard。
+  type: comm
+  basic: op::AllGather
+  mapping: {'inputs': [0], 'outputs': []}
+
+vllm::all_gather:
+  # (tensor, dim, world, group_name) — torch.distributed.all_gather_into_tensor
+  # 直连 (vllm custom op 包装, 单机 gang 口径等价 io)。
+  type: comm
+  basic: op::AllGather
+  mapping: {'inputs': [0], 'outputs': []}
+
+vllm::all_reduce:
+  # (tensor, group_name) — torch.distributed.all_reduce 直连。
+  type: comm
+  basic: op::AllReduce
+  mapping: {'inputs': [0], 'outputs': []}

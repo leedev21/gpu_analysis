@@ -1,0 +1,46 @@
+# Qwen3.6-35B-A3B mok 4L 对齐栈 — module_graph 对齐专用口径件 (ms-e5d76e48
+# Phase3 卡4, mt-33eab4f4d005)。与真模型权威件 qwen3_6_35b.yaml (40L E256
+# fp8 部署口径) 的差异仅两处, 均为 mok 实测栈事实 (runs/q36_mok_align/
+# module_graph_h20.json trace 直读):
+#   num_layers 40 → 4   (3 GDN + 1 FA, LAF=4 不变 — 切层栈)
+#   n_routed_experts 256 → 128 (w13 [128,1024,2048] / router 2048x128 /
+#     moe_fused_gate 128 logits trace 实证; 栈构建时专家减半)
+# 精度: 栈跑 bf16 (trace 全部 mm/权重形状 bf16) — 消费本件的 run conf 不带
+# fp8 feature (bf16 默认精度), 对齐基线 (est 路径 default-precision run_op)
+# 逐位同源。GDN/FA 头维同真模型 (GDN 16k/32v D128, FA 16Q:2KV D256,
+# conv4, topk8, shared inter 512, moe inter 512, vocab 248320)。
+# 用途边界: 仅 op/module 级 join 对齐轴 (轴1) 与 fullnet 投影; model 级
+# 40L 直算轴与 TP/EP 矩阵用真模型口径件 (E256 fp8)。
+name: Qwen3_6_35B_A3B_MOK4L
+size: 35B
+num_layers: 4
+hidden_size: 2048
+num_attention_heads: 16
+num_query_groups: 2
+kv_channels: 256
+num_hidden_dim: 128
+ffn_hidden_size: 5440
+n_shared_experts: 1
+n_routed_experts: 128
+moe_intermediate_size: 512
+moe_shared_expert_intermediate_size: 512
+moe_router_topk: 8
+n_limited_groups: 1
+n_expert_groups: 8
+swiglu: true
+moe_layer_freq: 1
+first_k_dense_replace: 0
+vocab_size: 248320
+attention_type: multihead
+experimental_attention_variant: gated_delta_net
+position_embedding_type: rope
+rotary_percent: 0.25
+rotary_base: 10000000
+normalization: RMSNorm
+linear_attention_freq: 4
+linear_conv_kernel_dim: 4
+linear_key_head_dim: 128
+linear_value_head_dim: 128
+linear_num_key_heads: 16
+linear_num_value_heads: 32
+mtp_layers: 1

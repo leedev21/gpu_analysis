@@ -1,0 +1,18 @@
+model:
+  name: qwen3_30b
+  size: 30
+  num_layers: 48
+  hidden_size: 2048
+  ffn_hidden_size: 12288
+  num_attention_heads: 32
+  num_hidden_dim: 128
+  num_query_groups: 4
+  vocab_size: 151936
+  swiglu: true
+  normalization: rmsnorm
+  position_embedding_type: rope
+  attention_type: multihead
+  ffn_hidden_size: 6144
+  n_routed_experts: 128
+  moe_intermediate_size: 768
+  moe_router_topk: 8

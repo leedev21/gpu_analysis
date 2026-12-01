@@ -1,0 +1,209 @@
+GPTDecoder:
+  shape:
+  - L
+  - B
+  - H
+  - M
+  - K
+  - N
+  - F
+  - KV
+  num_layers: L
+  feature:
+  - sequence_parallel
+  base:
+    fwd:
+    - layer::LayerNorm;[B*M, N]
+    - layer::Attention;[B, H, M, K, N, KV]
+    - layer::Add;[B*M, N]
+    - layer::LayerNorm;[B*M, N]
+    - layer::MLP;[B*M, N, F]
+    - layer::Add;[B*M, N]
+  sequence_parallel:
+    fwd:
+    - layer::LayerNorm;[B*M/T, N]
+    - layer::Attention;[B, H, M, K, N, KV]
+    - layer::Add;[B*M/T, N]
+    - layer::LayerNorm;[B*M/T, N]
+    - layer::MLP;[B*M, N, F]
+    - layer::Add;[B*M/T, N]
+MOEDecoder:
+  shape:
+  - L
+  - B
+  - H
+  - M
+  - K
+  - N
+  - F
+  - KV
+  num_layers: L
+  feature:
+  - tensor_parallel
+  - sequence_parallel
+  base:
+    fwd:
+    - layer::LayerNorm;[B*M, N]
+    - layer::Attention;[B, H, M, K, N, KV]
+    - layer::Add;[B*M, N]
+    - layer::LayerNorm;[B*M, N]
+    - layer::MOE;[B*M, N, F]
+    - layer::Add;[B*M, N]
+  tensor_parallel:
+    fwd:
+    - layer::LayerNorm;[B*M, N]
+    - layer::Attention;[B, H, M, K, N, KV]
+    - c10d::allreduce;[M, N]
+    - layer::Add;[B*M, N]
+    - layer::LayerNorm;[B*M, N]
+    - layer::MOE;[B*M, N, F]
+    - layer::Add;[B*M, N]
+DiT:
+  shape:
+  - L
+  - B
+  - H
+  - M
+  - K
+  - N
+  - F
+  - KV
+  num_layers: L
+  base:
+    fwd:
+    - layer::Add;[B*6, N]
+    - layer::LayerNorm;[B*M/C, N]
+    - layer::Add;[B/C, N]
+    - layer::Mul;[B*M/C, N]
+    - layer::Add;[B*M/C, N]
+    - layer::SelfAttention;[B, H/C, M/C, M, K, N, KV]
+    - layer::Mul;[B*M/C, N]
+    - layer::Add;[B*M/C, N]
+    - layer::LayerNorm;[B*M/C, N]
+    - layer::CrossAttention;[B, H/C, M/C, M, K, N, KV]
+    - layer::Add;[B*M/C, N]
+    - layer::LayerNorm;[B*M/C, N]
+    - layer::Add;[1, N]
+    - layer::Mul;[B*M/C, N]
+    - layer::Add;[B*M/C, N]
+    - layer::MLP;[B*M/C, N, F]
+    - layer::Mul;[B*M/C, N]
+    - layer::Add;[B*M/C, N]
+embedding:
+  shape:
+  - M
+  - E
+  - N
+  feature:
+  - tensor_parallel
+  - sequence_parallel
+  base:
+    fwd:
+    - aten::embedding
+    # PD-4 数值对齐 (2026-11-16): base = TP1 落选 — megatron vocab-parallel
+    # gather 只在 TP>1 存在 (tensor_parallel 变体 allreduce [M,N]);
+    # TP1 全表本地 lookup 无 comm。原 [E,N] (508MB) 幻影行在 smoke4L
+    # kineto 无对应 (实测 allgather 全为 grad-comm/杂项小面)。
+    bwd:
+    - aten::embedding_dense_backward
+    - aten::add_;[M, N]
+  sequence_parallel:
+    fwd:
+    - aten::embedding
+    - c10d::reduce_scatter;[M, N]
+    bwd:
+    - aten::embedding_dense_backward
+    - aten::add_;[M, N]
+    - c10d::allgather;[M, N]
+  tensor_parallel:
+    fwd:
+    - aten::embedding;[M, E, N/T]
+    - c10d::allreduce;[M, N]
+    bwd:
+    - aten::embedding_dense_backward
+    - aten::add_;[M, N]
+    - aten::embedding_dense_backward
+    - aten::add_;[M, N]
+    - c10d::allgather;[M, N]
+post_loss:
+  shape:
+  - M
+  - N
+  - E
+  base:
+    fwd:
+    - aten::mm;[M, N, E]
+    - aten::max;[M, E]
+    - aten::sub_;[M, E]
+    - aten::exp;[M, E]
+    - aten::sum;[M, E]
+    - aten::log;[M, 1]
+    - aten::sub;[M, 1]
+    - aten::div_;[M, E]
+    - aten::mul;[M]
+    - aten::sum;[M]
+    bwd:
+    - aten::mm;[M, N, E]
+    - aten::mm;[M, E, N]
+    - aten::add_;[E, N]
+    - aten::add_;[N]
+Post&Sampler:
+  shape:
+  - M
+  - N
+  - E
+  base:
+    fwd:
+    - layer::LayerNorm;[M, N]
+    - aten::linear
+    - layer::Sampler;[M, E]
+Loss:
+  shape:
+  - M
+  - E
+  base:
+    fwd:
+    - aten::copy_
+    - aten::_log_softmax
+    - aten::nll_loss_forward
+    - aten::ne;[M]
+    - aten::sum;[M]
+    - aten::mul;[1]
+    - aten::div;[1]
+    - aten::argmax
+    bwd:
+    - aten::div;[1]
+    - aten::div;[1]
+    - aten::div;[1]
+    - aten::mul;[1]
+    - aten::copy_
+    - aten::copy_
+    - aten::copy_
+    - aten::nll_loss_backward
+    - aten::_log_softmax_backward_data
+Adam:
+  shape:
+  - M
+  - N
+  feature:
+  - overlap
+  - zero1
+  - zero2
+  - zero3
+  base:
+    fwd:
+    - c10d::reduce_scatter_tensor_coalesced_;[M, N]
+    - te::multi_tensor_adam;[M, N]
+    - aten::copy_;[M, N]
+  zero1:
+    fwd:
+    - c10d::reduce_scatter_tensor_coalesced_;[M, N]
+    - te::multi_tensor_adam;[M, N]
+    - aten::copy_;[M, N]
+    - c10d::allgather_into_tensor_coalesced_;[M, N]
+  zero2:
+    fwd:
+    - c10d::reduce_scatter_tensor_coalesced_;[M, N]
+    - te::multi_tensor_adam;[M, N]
+    - aten::copy_;[M, N]
+    - c10d::allgather_into_tensor_coalesced_;[M, N]

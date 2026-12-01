@@ -1,10 +1,22 @@
 _C::rotary_embedding:
   type: std
+  basic: op::Rope
+
+# Module-path aliases (used by transformer.yaml)
+vllm::FlashAttnVarlenFunc:
   basic: op::AttnFwd
-  mapping:
-    inputs: [12, 13, 14]
-    outputs: [0]
-  gpu_kernel: 
+vllm::fused_rope_forward:
+  basic: op::Rope
+vllm::silu_and_mul:
+  basic: op::Silu
+vllm::grouped_topk:
+  basic: op::Topk
+vllm::moe_sum:
+  basic: op::Base
+vllm::sgl_moe_align_block_size:
+  basic: op::DTE
+vllm.rotary_embedding_with_kv_cache:
+  basic: op::Rope
 _C_cache_ops::concat_and_cache_mla:
   type: std
   basic: op::AttnFwd
@@ -14,18 +26,10 @@ _C_cache_ops::concat_and_cache_mla:
   gpu_kernel: 
 _C::fused_add_rms_norm:
   type: std
-  basic: op::AttnFwd
-  mapping:
-    inputs: [12, 13, 14]
-    outputs: [0]
-  gpu_kernel: 
+  basic: op::RMSNormFwd
 _C::silu_and_mul:
   type: std
-  basic: op::AttnFwd
-  mapping:
-    inputs: [12, 13, 14]
-    outputs: [0]
-  gpu_kernel: 
+  basic: op::Silu
 _C::fused_grouped_topk:
   type: std
   basic: op::AttnFwd
@@ -68,3 +72,53 @@ _C::paged_attention_v1:
     inputs: [12, 13, 14]
     outputs: [0]
   gpu_kernel: 
+
+# ── g1-q4-supply (b) 类新建模 (mt-ce02ee492e23, 2026-10-26; 源码核证
+#    dsv41_69stack/vllm, 系数见 basic/VllmDsv41.yaml + basic/DSA.yaml) ──
+
+_C::vocab_parallel_embedding:
+  type: std
+  basic: op::EmbeddingFwd
+  mapping: {'inputs': [0, 1], 'outputs': [0]}
+
+_C_cache_ops::reshape_and_cache_flash:
+  type: std
+  basic: op::KVCacheWrite
+  mapping: {'inputs': [0], 'outputs': []}
+
+vllm::fused_inv_rope_fp8_quant_kernel:
+  type: std
+  basic: op::InvRopeQuant
+  mapping: {'inputs': [0], 'outputs': []}
+
+# vllm::moe_forward_shared / sparse_attn_indexer = dispatcher 透传壳
+# (moe_runner.py "merely pass along control" / SparseAttnIndexer 编排
+# mqa_logits+topk+cache insert, 子 kernel 均单独 trace 计费:
+# fused_moe_kernel 1280 = moe_forward_shared 1280 calls,
+# mqa_logits 120+40 = sparse_attn_indexer 160 calls) — 建模为 framework
+# 占位防理论侧双计, 非建模缺口。
+vllm::moe_forward_shared:
+  type: framework
+
+vllm::sparse_attn_indexer:
+  type: framework
+
+deep_gemm::fp8_fp4_paged_mqa_logits:
+  type: std
+  basic: op::MQALogits
+  mapping: {'inputs': [0], 'outputs': []}
+
+deep_gemm::fp8_fp4_mqa_logits:
+  type: std
+  basic: op::MQALogits
+  mapping: {'inputs': [0], 'outputs': []}
+
+tilelang::mhc_post_tilelang:
+  type: std
+  basic: op::MHCPost
+  mapping: {'inputs': [0], 'outputs': [0]}
+
+tilelang::mhc_pre_delayed_tilelang:
+  type: std
+  basic: op::MHCPreDelayed
+  mapping: {'inputs': [0], 'outputs': [0]}

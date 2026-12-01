@@ -1,0 +1,209 @@
+# MOE module — aligned with model_benchmark by_axis structure
+# by_axis keys: moe_experts_fwd/bwd, dispatch_fwd/bwd, combine
+# Trace structure (Qwen3.5):
+#   SharedExpertMLP: te::generic_gemm(fc1) → silu → te::generic_gemm(fc2) → sigmoid gate
+#   TopKRouter: te::generic_gemm → topk → softmax → scatter → _apply_expert_bias
+#   Dispatch: sort → index_select → c10d::alltoall_base_ (×2: data + scores)
+#   RoutedExperts (SequentialMLP): per-expert te::generic_gemm(fc1) → silu → te::generic_gemm(fc2)
+#   Combine: c10d::alltoall_base_ → scatter_add_ → add(shared+router)
+MOE:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - sglang_ep
+  - sglang
+  - expert_parallel
+  - tensor_parallel
+  # sglang EP 腿 (M1a-4, mt-9903443582f9): sglang+expert_parallel 复合 tag
+  # (feature.py 派生) 选本变体, 插入序先于 sglang (纯 TP 链零漂移)。
+  # 与纯 TP 的三处差异:
+  #   ① gate 后 outplace_fused_experts 前插 deepep dispatch a2a
+  #     (op::DeepEPAllToAllDispatch, 流量 = 本地 token × topk, topk=8 @q36);
+  #   ② fused experts 中间维 MF 全宽 (EP 切 E 不切 MF; sglang moe_tp=T/EP,
+  #     tp8ep8/pureep 皆 1 — 纯 TP 变体 MF/T 在 EP 腿曾双除, 见
+  #     q36_model_three_way_align.py probe 注记); E_local=NRE/EP 真切;
+  #   ③ 出口 SglMoECombineEP: combine 已做 topk 加权和, 本地仅剩
+  #     shared+routed add (moe_sum_reduce 会重计 topk·MN 字节面);
+  #     T>1 时 shared partial → 单次 allreduce (纯 TP 同型)。
+  # 均衡路由下每 rank 收到 pairs = M·MRT (G·M·MRT/G), 与纯 TP 的本地
+  # 全量 M·MRT 同 — rows 口径不变, 仅 E_ACT=min(E_local, rows) 随 EP 缩。
+  sglang_ep:
+    fwd:
+      - sgl_kernel::gemma_fused_add_rmsnorm;[M, N]
+      - layer::ColumnParallelLinear;[M, N, 2*SMF]
+      - sglang::_run_activation_inplace;[M, SMF/T]
+      - layer::Gemm;[M, SMF/T, N]
+      - aten::mm;[M, N, NRE]
+      - sglang::moe_fused_gate;[M, NRE]
+      - op::DeepEPAllToAllDispatch;[M, N]
+      - sglang::outplace_fused_experts;[M, MRT, N, MF, NRE/EP]
+      - sgl_kernel::moe_align_block_size;[M*MRT]
+      - op::DeepEPAllToAllCombine;[M, N]
+      - sglang::_run_activation_inplace;[M, N]
+      - layer::SglMoECombineEP;[M, N]
+    decode:
+      # decode 腿同型 (B=micro_batch_size; EP decode 走 deepep low-latency,
+      # 流量口径同 dispatch/combine 对): a2a 消息 = B·N·topk, 小消息
+      # alpha 主导 (comm_alpha.alltoall)。
+      - sgl_kernel::gemma_fused_add_rmsnorm;[B, N]
+      - layer::ColumnParallelLinear;[B, N, 2*SMF]
+      - sglang::_run_activation_inplace;[B, SMF/T]
+      - layer::Gemm;[B, SMF/T, N]
+      - aten::mm;[B, N, NRE]
+      - sglang::moe_fused_gate;[B, NRE]
+      - op::DeepEPAllToAllDispatch;[B, N]
+      - sglang::outplace_fused_experts;[B, MRT, N, MF, NRE/EP]
+      - sgl_kernel::moe_align_block_size;[B*MRT]
+      - op::DeepEPAllToAllCombine;[B, N]
+      - sglang::_run_activation_inplace;[B, N]
+      - layer::SglMoECombineEP;[B, N]
+  sglang:
+    fwd:
+      - sgl_kernel::gemma_fused_add_rmsnorm;[M, N]
+      # ms-e5d76e48 Phase4 (mt-33eab4f4d005) 纯 TP: sglang MoE TP=专家内
+      # TP — 每 rank 持全 E、MF/T 中间维 (TP8 时 MF/8=64<fp8 block_n 128
+      # 结构性失败, H20 实测证; E 仅 EP 切, FusedMoEGemm 契约 "TP 不切 E")。
+      # 共享专家 fc1 列并行 / fc2 行并行 partial, 路由 fused experts 同
+      # partial → moe_sum_reduce 本地和后单次 allreduce (SglMoECombine)。
+      - layer::ColumnParallelLinear;[M, N, 2*SMF]
+      - sglang::_run_activation_inplace;[M, SMF/T]
+      - layer::Gemm;[M, SMF/T, N]
+      - aten::mm;[M, N, NRE]
+      - sglang::moe_fused_gate;[M, NRE]
+      # ms-e5d76e48 Phase2: FusedMoEGemm 扁平 5 元素 [m_tok, MRT, K, MF, E_local]
+      # (E_local=NRE/EP; e_act=min(E_local, rows) 由类内推导, decode 小 M
+      # 权重读主导口径 — C2 b3n2 曲线消费; Phase4: MF→MF/T TP 传入)
+      - sglang::outplace_fused_experts;[M, MRT, N, MF/T, NRE/EP]
+      - sgl_kernel::moe_align_block_size;[M*MRT]
+      - sglang::_run_activation_inplace;[M, N]
+      - layer::SglMoECombine;[M, N]
+    decode:
+      # decode 段 (ms-e5d76e48 Phase2): B=micro_batch_size 直 op 形状
+      # (M 在 decode 循环解析为 1 — token 维; fwd 段用 M, decode 段用 B)
+      - sgl_kernel::gemma_fused_add_rmsnorm;[B, N]
+      - layer::ColumnParallelLinear;[B, N, 2*SMF]
+      - sglang::_run_activation_inplace;[B, SMF/T]
+      - layer::Gemm;[B, SMF/T, N]
+      - aten::mm;[B, N, NRE]
+      - sglang::moe_fused_gate;[B, NRE]
+      - sglang::outplace_fused_experts;[B, MRT, N, MF/T, NRE/EP]
+      - sgl_kernel::moe_align_block_size;[B*MRT]
+      - sglang::_run_activation_inplace;[B, N]
+      - layer::SglMoECombine;[B, N]
+  base:
+    fwd:
+    - layer::SharedExperts;[M, N, MF]
+    - layer::router.Gating;[M, N, NRE]
+    - layer::router.TopKRouter;[M, N, MRT]
+    - layer::MoEDispatch;[M, N]
+    - layer::RoutedExperts;[M*MRT/(NRE/EP), K, MF]
+    - layer::MoECombine;[M, N]
+    - aten::add;[M, N]
+    bwd:
+    - layer::MoECombine;[M, N]
+    - layer::RoutedExperts;[M*MRT/(NRE/EP), K, MF]
+    - layer::MoEDispatch;[M, N]
+    - layer::router.TopKRouter;[M, N, MRT]
+    - layer::router.Gating;[M, N, NRE]
+    - layer::SharedExperts;[M, N, MF]
+  expert_parallel:
+    fwd:
+    - layer::SharedExperts;[M, N, MF]
+    - layer::router.Gating;[M, N, NRE]
+    - layer::router.TopKRouter;[M, N, MRT]
+    - layer::MoEDispatch;[M, N]
+    - layer::RoutedExperts;[M*MRT/(NRE/EP), K, MF]
+    - layer::MoECombine;[M, N]
+    - aten::add;[M, N]
+    bwd:
+    - layer::MoECombine;[M, N]
+    - layer::RoutedExperts;[M*MRT/(NRE/EP), K, MF]
+    - layer::MoEDispatch;[M, N]
+    - layer::router.TopKRouter;[M, N, MRT]
+    - layer::router.Gating;[M, N, NRE]
+    - layer::SharedExperts;[M, N, MF]
+
+SharedExperts:
+  shape:
+  - M
+  - K
+  - N
+  num_layers: NSE
+  base:
+    fwd:
+    - te::generic_gemm;[M, N, 2*MF]
+    - aten::split;[M, 2*MF]
+    - aten::silu;[M, MF]
+    - aten::add;[M, MF]
+    - aten::mul;[M, MF]
+    - aten::mm;[M, MF, N]
+    - aten::sigmoid;[M, 1]
+    - aten::mul;[M, N]
+    bwd:
+    - aten::mul;[M, N]
+    - aten::sigmoid;[M, 1]
+    - aten::mm;[M, MF, N]
+    - aten::mul;[M, MF]
+    - aten::add;[M, MF]
+    - aten::silu;[M, MF]
+    - aten::split;[M, 2*MF]
+    - te::generic_gemm;[M, N, 2*MF]
+
+RoutedExperts:
+  shape:
+  - M
+  - K
+  - N
+  launched_layers: NRE/EP
+  base:
+    fwd:
+    - te::generic_gemm;[M, N, 2*MF]
+    - aten::split;[M, 2*MF]
+    - aten::silu;[M, MF]
+    - aten::add;[M, MF]
+    - aten::mul;[M, MF]
+    - aten::mul;[M, MF]
+    - te::generic_gemm;[M, MF, N]
+    bwd:
+    - te::generic_gemm;[M, MF, N]
+    - aten::mul;[M, MF]
+    - aten::mul;[M, MF]
+    - aten::add;[M, MF]
+    - aten::silu;[M, MF]
+    - aten::split;[M, 2*MF]
+    - te::generic_gemm;[M, N, 2*MF]
+
+router.Gating:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - tensor_parallel
+  base:
+    fwd:
+    - te::generic_gemm;[M, K, N]
+    bwd:
+    - te::generic_gemm;[M, K, N]
+
+router.TopKRouter:
+  shape:
+  - M
+  - K
+  - E
+  feature:
+  - vllm
+  - deepseek
+  base:
+    fwd:
+    - aten::topk;[M, E]
+    - aten::_softmax;[M, MRT]
+    - aten::scatter;[M, E]
+    - compile::_apply_expert_bias;[M, E]
+    bwd:
+    - compile::_apply_expert_bias;[M, E]
+    - aten::scatter;[M, E]
+    - aten::_softmax;[M, MRT]
+    - aten::topk;[M, E]

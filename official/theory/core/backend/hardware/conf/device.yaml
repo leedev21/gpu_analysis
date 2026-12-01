@@ -98,6 +98,25 @@ H800SXM:
     HBD: 8
     North: 100
 H100PCIE:
+  io_pattern_factors:
+    strided: 1.0
+    gather_scatter: 0.5
+    # broadcast (mt-ff52cb0564c4): 无实测, 取 efficiency.py 默认 0.4。
+    broadcast: 0.4
+    # scatter-write (MoE permute): 无实测, 取 gather_scatter 同值 (保守下界,
+    # 写侧不低于读侧 gather); H20SXM 实测 scatter 0.47 > gather 0.3。
+    scatter: 0.5
+    # mt-8dc1328a4010 (op-analyze r2): G4 批新键 — H20 实测锚定值 (本卡
+    # 无独立实测, masked_scatter H100PCIE 行 26.44µs 走既有 gather_scatter
+    # 0.5 实证在带)。
+    mean_copy: 0.18
+    cat_dimlast: 0.385
+    cat_narrow: 0.261
+    idx_scatter: 0.151
+    embed_gather: 0.545
+    # read-only 归约 (multi_tensor_l2norm): 无实测, 取 efficiency.py 默认
+    # (H20SXM 校准 0.69); 2TB/s 低峰值卡受 MLP 限制相对更小。
+    reduction: 0.69
   compute:
     fp32: 51
     2D: 378
@@ -110,6 +129,8 @@ H100PCIE:
     L3: 80
     L3_bandwidth: 2000
     L2: 50
+    # L2 有效带宽 (mt-e0b09ed7a8cf 全局分段带, 原 L2_BAND 校准值)。
+    L2_bandwidth: 6000
   link:
     D-D_type: pcie
     H-D: 128
@@ -158,6 +179,32 @@ A100SXM40G:
     D-D: ${A100SXM.link.D-D}
     HBD: ${A100SXM.link.HBD}
     North: ${A100SXM.link.North}
+
+A100PCIE40G:
+  # decode TPOT floor 锚② 专用 (mt-f927fc863c29): 129 sse-lg-112-129
+  # A100-PCIE-40GB x2, R1 matrix gpu_a100 腿 (a100pcie40g_t1_bf16 bs1 13.603ms)。
+  # PCIe 卡无 NVLink 桥 (HBD 1); HBM2e 1.395TB/s (spec, 本仓无 profile)。
+  # comm_alpha 取 NCCL 同款 25µs 仅兜底 (锚② TP1 无消费; PCIe 小消息未标定)。
+  compute:
+    fp32: ${A100SXM.compute.fp32}
+    2D: ${A100SXM.compute.2D}
+    1D: ${multiply:1, ${.fp32}}
+    2D_fp16: ${multiply:2, ${.2D}}
+    2D_fp8: 0.0
+    RNG: ${multiply:0.125, ${.1D}}
+    SFU: ${multiply:0.125, ${.1D}}
+  storage:
+    L3: 40
+    L3_bandwidth: 1395
+    L2: ${A100SXM.storage.L2}
+  link:
+    D-D_type: pcie
+    H-D: 32
+    D-D: 32
+    HBD: 1
+    North: 64
+    comm_alpha: {allreduce: 25, allgather: 25, reduce_scatter: 25,
+                 gather: 25, broadcast: 25, barrier: 25, alltoall: 25}
 A100PCIE:
   compute:
     fp32: 19.5
@@ -171,6 +218,8 @@ A100PCIE:
     L3: 80
     L3_bandwidth: 1935
     L2: 40
+    # L2 有效带宽 (mt-e0b09ed7a8cf 全局分段带, 原 L2_BAND 校准值)。
+    L2_bandwidth: 6000
   link:
     D-D_type: pcie
     H-D: 64
@@ -178,6 +227,43 @@ A100PCIE:
     HBD: 1
     North: 64
 H20SXM:
+  io_pattern_factors:
+    strided: 0.17
+    gather_scatter: 0.3
+    # broadcast TensorIterator (add/mul 尺寸-1 维扩展): 非向量化 index 数学,
+    # 实测有效 BW 1.32-1.44TB/s = 0.41-0.45× (4TB/s×0.8 基), 取 0.4
+    # (mt-ff52cb0564c4, op::AddBcast)。
+    broadcast: 0.4
+    # mt-8dc1328a4010 (op-analyze r2): op::MeanCopy 恒等 copy 路径 derate
+    # (同 efficiency.py 默认表注记; 显式表缺键回退 1.0 故须补)。
+    mean_copy: 0.18
+    # mt-8dc1328a4010 (op-analyze r2) G4 索引驱动流量批: cat/index_put/
+    # embedding (H20HGX141/H20SXM 同硅片实测锚定, 详见 1D.yaml 各 op 注记)。
+    cat_dimlast: 0.385
+    cat_narrow: 0.261
+    idx_scatter: 0.151
+    embed_gather: 0.545
+    # scatter-write (MoE permute dispatch): 读连续 + 写 row-indirect 但
+    # expert-grouped + fire-and-forget → 写侧可达 BW 高于 gather 读侧。
+    # 校准 (kb E-KRN-132): te_moe::permute_mask_map_fwd L4E128 profile p50
+    # 103.94µs (n=64), 152MB counted traffic → 1.47TB/s = 4TB/s × 0.8 × 0.47;
+    # 对照 unpermute gather 0.71TB/s (0.3 因子, kb E-KRN-129)。
+    scatter: 0.47
+    # read-only 归约 (multi_tensor_l2norm grad-norm clip): 无写流 + 每 thread
+    # 每 iter 仅 1 个 outstanding 16B load (MLP 不足) → 有效读 BW 低于连续流。
+    # 校准 (kb E-KRN-135): te::multi_tensor_l2norm L4E128 每 step 17 主 kernel
+    # 合计 633.1µs, 1.385GB fp32 读 → 2.26TB/s = 4TB/s × 0.8 × 0.69;
+    # 对照 mixed r+w multi_tensor_adam 2.93TB/s (0.92 of 模型)。
+    reduction: 0.69
+    # calib_round3 (t-ed265ccbe870) MoE dispatch scan 类: TE permutation
+    # row_id_map pass_1/pass_3 (per-(expert, token-block) program, cumsum/
+    # where 串行链 + 短 i32 行 + grid 不满) — L4E128 H20 实测有效带宽
+    # 262-312GB/s (pass_1 4.2MB/13.76µs=305, pass_3 8.4MB/26.88µs=312;
+    # 同族佐证 topk fwd 286 / score fwd 262 — 二者 basic op 与通过中的
+    # bwd 行共享暂不套用): ≈ 4TB/s×0.8×0.08。锚点 2 行 (0.072/0.095)
+    # 取 0.08; GCU 侧 (143-267µs, ~30GB/s) 归 GCU 独立校准轮, 不设键
+    # (回退 1.0 维持现状)。
+    moe_scan: 0.08
   compute:
     fp32: 44
     2D: 74
@@ -188,16 +274,175 @@ H20SXM:
     SFU: ${multiply:0.125, ${.1D}}
     core_clock: 1.98GHz
     sm_count: 78
+    # C12e 小 M 不满波 GEMM 加法项 (bias term, 2026-11-12): decode 微批
+    # (M ≤ m_max) 的 dense GEMM tile-grid 不满一个 wave (78 SM) 时, 少数
+    # CTA 串行流 K×tile_n 权重 + 流水线爬坡使实测延迟显著高于 roofline,
+    # 且无法用 flops/io 效率因子表达 (固定执行时间, 加法语义):
+    #   bias_us = gemm_bias.bias_us × max(0, 1 − tiles/sms)
+    #   tiles = ceil(N/tile_n)   (M ≤ m_max ⇒ tiles_M = 1)
+    # 饱和 (tiles ≥ sms) / M > m_max / grouped (E 键, 归 C2 专项) /
+    # utilization 路径不加。锚定: 4L h20 decode trace
+    # (runs/q36_mok_align/op_module_align_h20.json):
+    #   mm[2,2048,64]    1  CTA meas 4.7-5.1 vs ub 1.74 (+3.0µs)
+    #   mm[2,2048,1024]  4  CTA meas 5.9-7.7 vs ub 2.74 (+3.2-5.0)
+    #   mm[2,512,2048]   8  CTA meas 4.8-4.9 vs ub 2.18 (+2.6)
+    #   mm[2,2048,9216]  36 CTA meas 12.9   vs ub 11.93 (+1.0, 弱)
+    #   mm[2,2048,12288] 48 CTA meas 16.6-17.3 vs ub 15.39 (+1.2, 弱)
+    #   lm_head [2,2048,248320] 970 CTA 饱和 → 0 (x=0.95 不动)
+    # 平坦/曲线双模式均生效 (结构项, 非效率口径)。GCU400 待 T2 曲线后
+    # 独立锚定 (未配置 → 回退 0, GCU 现状零触碰)。
+    gemm_bias: {m_max: 8, tile_n: 256, bias_us: 3.0}
+  compute_pattern_factors:
+    # EP-local grouped GEMM (MoE EP8: 16 experts/rank, per-expert M~2048 ≥512):
+    # qwen3.5-35b L4E128 H20 实测 (calib_round3, t-ed265ccbe870) — _GroupedLinear
+    # 每窗 16 个独立 nvjet cublas kernel (动态 M, 采样 2039-2057), per-expert
+    # [M=2057,K,N=1024] GEMM 66-95 TFLOPS vs dense 曲线 ~142 TFLOPS。
+    # 结构原因: cublas 启发式选非方 tile (nvjet_sm90_tst_256x120/128x224/
+    # 192x160), per-expert tile-grid 77-136 CTA vs 78 SM → 2-wave 执行尾部
+    # 闲置 (~0.5 结构值) + 动态 M tile 量化凸性。锚点: routed fc1
+    # 62.1→129.66µs (0.479) / fc1 dW 62.1→143.72 (0.432) / fc2 dW
+    # 32.05→73.43 (0.436) / fc2 dX 32.05→67.31 (0.476), 6 行中位 0.48。
+    # 沿 scatter 0.47 / reduction 0.69 同款 HW 表征锚定法 (非逐行拟合);
+    # dense 大 GEMM (op::MM) 与 tiny-M grouped_gemm (GCU TEGroupedMLP)
+    # 不走本 pattern, 不受影响。
+    grouped_gemm_ep: 0.48
+  # C2 L-B 定稿 (2026-11-21, mt-5312a1c69f36 H20 实卡 face sweep — 镜像 GCU
+  # C2 sweep mt-d2c76a51613e 硬件标准包络口径, 82 卡3 sglang v0.5.21 生产栈
+  # 微基准 + graph 地板探针, 件 runs/q36_c2_sweep_h20/): sglang fused MoE
+  # (b3n2 族) per-expert-M 结构降额曲线。
+  #   io_face = 小 M_e 散布权重流 BW 效率, 基准 = storage.L3_bandwidth 物理峰值
+  #     (非 probe 平坦 0.8×L3 — fused kernel 大 M_e 权重流实测 ~3.83TB/s =
+  #     0.96×物理峰, 击穿平坦口径, 与 C12d 同向, 见校准清单 C2/C12d 节)。
+  #     L-B 重锚 (fp8 物理字节口径, 双腿调和合并 — 消费端单 eff 施于整 op
+  #     字节): e_act=16 锚 0.568 保留 (4L decode trace nsys 纯 GPU span; fp8
+  #     graph 探针 0.488/0.645 (pair/burst) 括住); e_act=128 锚 0.718 (w13
+  #     sweep pair 88.8µs + w2 graph pair 51.7µs — w2 sweep 66.8µs 被 ~52µs
+  #     host enqueue 地板遮蔽); e_act=256 锚 0.808 (双腿 sweep pair
+  #     158.8/91.0µs, graph 互证 <1%)。m_e 轴 e_act 恒定面平坦 (sweep m_e
+  #     1-8 @e_act=256: w13 0.814-0.847 / w2 0.705-0.741, 复证 GCU 先例) →
+  #     legacy io_face(m_e) 平坦钉 0.568 (=e_act=16 锚, 边界连续; 旧
+  #     [4,0.958]/[8,1.0] 为 e_act=128 prefill 域值误映 m_e 轴, 废除)。
+  #   tf_face = 大 M_e 峰值面 TFLOPS 效率 (E-THRY-002 缺键回退修复, 本轮
+  #     新增): tf_face_axis e_act=256 全激活 m_e 阶梯 16→2048 — w13
+  #     (2048,1024) 饱和 0.879×296T; per-shape 512x2048 (w2 stage2) 饱和
+  #     0.662。消费端 stage1 (2048,1024) 走 generic, stage2 (512,2048) 走
+  #     形状表。已知界 (corner 实测): 部分 e_act 角落 (bs512 agent 域
+  #     m_e≈164/e_act≈25) tf 实测 0.53 vs 轴锚 0.84 — tf 轴为 e_act=256
+  #     全激活口径, 部分激活大 m_e 角落轴值偏乐观 (corner x=1.58;
+  #     e_act-dual-axis tf face 需消费端扩展, follow-up; 算力余量结论已
+  #     移交 G2/G4)。
+  # 消费: scripts/q36_op_module_align.py ub_fused_moe(_leg), m_e=rows/e_act;
+  # 未配置 SKU/face 回退 1.0; TE 训练路径 grouped_gemm(_ep) 不受影响。
+  grouped_gemm_fp8_b3n2:
+    # fp8 serve 权重流物理宽度 (mt-6bceba4940c2 腿②, 2026-11-16): 旧硬编码
+    # bpe=2 使 fp8 路径字节 2× 高估 — bs16 理论 MoE busy 8.48ms > 实测整步
+    # wall 7.94ms (物理不可能); 修正后 H20 TP1 serve 实测阶梯 bs1-512 全段
+    # gate v2 10/10 ✅ (含波次 [80,48]/[80×3,16]/[80×6,32] 样本外)。锚系
+    # 原为 4L mok4l bf16 trace 传递 (bpe 修正轮口径); L-B 轮 (mt-5312a1c69f36)
+    # 已改 fp8 直测锚 (io_face_e_act 0.718/0.808 @128/256 vs bf16 透镜传递
+    # 0.958 — bf16 kernel BW-efficiency 不可无衰减传递 fp8 kernel, 实卡
+    # fp8 包络低 ~25%), ladder gate v2 复验随 L-B 重钉。GCU400 不配置
+    # (Excel/现状锚 bpe=2 口径维持, 未证不可能不动)。
+    fp8_weight_bpe: 1
+    io_face:
+      anchors: [[1, 0.568], [8, 0.568]]
+    # C16 e_act 多组并发轴 (M1a-3 接线, mt-9903443582f9, 2026-11-13):
+    # 权重流主导区 io 效率由并发专家组数 e_act 治理 — 锚同轴证据:
+    # (m_e=1, e_act=16) 4L decode trace 0.568 (L-B fp8 graph 探针括住) /
+    # (m_e=1, e_act=128/256) L-B sweep fp8 直测 0.718/0.808。m_e 轴在
+    # e_act 恒定面平坦 (H20 sweep m_e 1-8 @e_act=256 实证 + GCU sweep
+    # 0.71/0.71 先例), mid-bs (TP1 bs4-32, e_act=32-256, m_e=1) 非单调红
+    # (busy bs32>bs64, x=0.32-0.78) 由本轴修复; e_act≥16 插值, >256 末值
+    # clamp; e_act<16 (HY4 pd8 E_l=8 等) 回退 legacy io_face(m_e) (平坦
+    # 0.568 = e_act=16 锚保守界, 该域体积 <50MB 无干净实测点)。
+    # 腿②收口 (mt-6bceba4940c2, 2026-11-16): e_act 消费侧已改期望触达专家
+    # 数 (op::FusedMoEGemm distinct 口径, gemm.py) + fp8_weight_bpe 物理宽
+    # 度 — bs16/32 残余红 (旧注「e_act 128-256 外推区待 sweep」) 根因为字
+    # 节口径而非 face 锚不足: face 曲线不动, H20 TP1 bs1-512 实测阶梯
+    # 10/10 ✅; M1b face 补测 sweep 需求就此注销。
+    io_face_e_act:
+      anchors: [[16, 0.568], [128, 0.718], [256, 0.808]]
+    # tf_face 大 M_e 峰值面 (L-B 定稿, mt-5312a1c69f36, 2026-11-21 —
+    # E-THRY-002 缺键回退修复): tf_face_axis e_act=256 全激活 m_e 阶梯,
+    # w13 (2048,1024) 腿 pair median (全部 >> host 地板); generic 供 stage1
+    # (2048,1024) 无形状表调用 (即 w13 本形状直测)。m_e<16 低于首锚回退
+    # 1.0 (roofline, io_face 主导区同 GCU 惯例)。
+    tf_face:
+      anchors: [[16, 0.34], [32, 0.48], [64, 0.703], [128, 0.83], [256, 0.853], [512, 0.87], [1024, 0.878], [2048, 0.879]]
+    # per-shape tf 锚 (镜像 GCU400 M2 per-shape anchor schema): w2 stage2
+    # (512,2048) 小形状族 — K=512 短轴 tile 效率天花板 0.662 (vs w13 0.879),
+    # 饱和带 196TFLOPS。匹配 (K,N)=(512,2048) 走本表, 其余走 generic。
+    tf_face_shapes:
+      "512x2048":
+        anchors: [[16, 0.283], [32, 0.371], [64, 0.494], [128, 0.589], [256, 0.613], [512, 0.634], [1024, 0.651], [2048, 0.662]]
   storage:
     L3: 96
     L3_bandwidth: 4000  # profile: 3746
     L2: 60
+    # L2 有效带宽 (mt-e0b09ed7a8cf 全局分段带, 原 op_theory_backfill L2_BAND
+    # 校准值): 测量循环同缓冲驻留工作集 ≤ L2 时的可达带宽。
+    # 锚: [1024,2048] 对称 add io 12.6MB: HBM 曲线 7.79µs vs 实测 3.11µs
+    # → L2 ≈ 10TB/s (mt-ff52cb0564c4)。
+    L2_bandwidth: 10000
+    # D2D 拷贝两段式带宽模型 (op-analyze 20261111-opanalyze-e2e2 collect
+    # t-24cb27696eb1 裁决①, mt-47e003261d29 消费; performance/memory_ops.py
+    # CopyModelMixin 消费, 仅 calibrated 口径生效): 连续 memcpy 实测
+    # HBM 区 t = alpha + traffic_MB/hbm_gbs (107 H20HGX141 graph S1
+    # 65536x2048/7168x7168/4096x4096 三 shape 拟合残差 <0.5%; 3.9TB/s
+    # = 4.0TB/s HBM peak 的 97.5%, 替换旧 calibrated 曲线 ~51%≈2.4TB/s
+    # 保守口径 — 旧口径把 clone 理论高估 1.49-2.22x, db_ratio<1 全源);
+    # L2 驻留区 (traffic ≤ l2_gate_mb) t = traffic_MB/l2_gbs, 无 launch 项
+    # (24576x192x1 9.4MB 张量 4.52TB/s 实证, H20 L2 60MB)。同 H20 硅片,
+    # H20SXM/H20HGX141 同值; 未配置 HW 回落通用曲线 (存量零触碰)。
+    copy_model: {alpha_us: 2.35, hbm_gbs: 3900, l2_gbs: 4500, l2_gate_mb: 20}
   link:
     D-D_type: nvlink
     H-D: 128
     D-D: 900
     HBD: 64
     North: 100
+    # alpha-beta comm 模型 (get_ccl_latency):
+    # comm_alpha (µs) = 固定集合通信时延 (NCCL 协议 + channel 建立; kernel launch
+    #   由 efficiency.launch 单独叠加)。标定: L4E128 profile@82 快实例
+    #   ncclDevKernel_AllReduce_*_RING_LL 60-112µs wall (含轻微 skew), 纯协议
+    #   floor ≈ 25µs (同 AG 残差分析 36 次×~24µs=868µs)。
+    # comm_sync_wait (µs) = 标量同步类 (≤max_bytes, loss/grad-norm/overflow flag
+    #   1 元素 AR) 的 barrier 等待: NCCL kernel 自旋等最后到达 rank, wall 时长
+    #   吸收跨卡 skew。标定: L4E128 opt 相位 7 次/step 标量 AR, 每步 wall 合计
+    #   84964.4µs (2 次 ~58.5/59.2ms + 9.6/15.9ms straggler 等待, CPU 侧
+    #   c10d::allreduce_ 阻塞 62ms, GPU 无并发 kernel) → 摊销 12138µs/次。
+    #   per-step 行理论 = per-call × calls_per_iter (mmr optimizer 行口径)。
+    #   per-ccl-type 门限覆盖 (dict 值): allgather {max_bytes: 4096, wait: 65}
+    #   — MoE dispatch/元数据 AG (token 计数/router 序号, 每 rank ≤KB) 走
+    #   ncclDevKernel_AllGather_RING_LL, wall 同样吸收跨卡 skew: L4E128 H20
+    #   dispatch AG (128xi64→1024xi64, G=8) kernel p50 92.06µs (n=72, 快实例
+    #   85-92µs 一致), 纯协议 floor 25µs (comm_alpha) + 带宽 β≈0 → 摊销等待
+    #   65µs; KB 级 AR 仍走共享 max_bytes 64 带宽模型 (不受影响)。
+    # mt-8dc1328a4010 (op-analyze r2, t-9e273b2e4079/t-f5eed5f74830 裁决①):
+    # gather_/broadcast_/barrier 为非 ring 集合通信 — comm_alpha 键原先
+    # 只覆盖 allreduce/allgather/reduce_scatter, alpha=0 → 小消息 theory
+    # ~1.5µs vs 实测 33-38µs (NCCL 协议 floor 同族, c10d-g8 批 40+ 行
+    # misaligned 全源)。同协议栈同 floor: 25µs。
+    comm_alpha: {allreduce: 25, allgather: 25, reduce_scatter: 25,
+                 gather: 25, broadcast: 25, barrier: 25, alltoall: 25,
+                 custom_ar: 11}
+    # M1b C15 (2026-11-13 @91 sgl0521 同栈微基准, ws2/ws4): sglang custom AR
+    # decode 面 ≤8MB one/two-shot 全互联 — 平坦 α≈11µs + ~4-6µs/MB 线性;
+    # >max_bytes (CustomAllreduce max_size 8MB) 服务端回退 NCCL →
+    # get_ccl_latency 内部转 allreduce ring 模型。NCCL α25 训练标定保留
+    # (mmr/训练面不动; q36 sglang 变体经 op::CustomAllReduce 消费本面)。
+    custom_ar: {max_bytes: 8388608, eff_bw_gbps: 200}
+    comm_sync_wait:
+      max_bytes: 64
+      allreduce: 12138
+      allgather: {max_bytes: 4096, wait: 65}
+  efficiency:
+    # upper_bound 平坦效率 = efficiency.yaml 校准曲线 max 参数 (同 GCU400 约定):
+    # 2D_fp16 [97, 0.9, 21] → 0.97; 大 GEMM 实测 LM head [4096,2048,248320]
+    # 28745.6µs = 148 TFLOPS 峰值的 97.9% (qwen3.5-35b vlsft, dolphin post_loss)。
+    # 无此覆盖时回落到通用默认 0.9, 对大 GEMM 高估 ~8.8% 延迟。
+    2D_fp16: 0.97
+    2D_fp8: 0.95
 H20HGX141:
   compute:
     fp32: 44
@@ -213,12 +458,25 @@ H20HGX141:
     L3: 141
     L3_bandwidth: 4800
     L2: 60
+    # 同 H20SXM 硅片 — L2 有效带宽同值 (mt-e0b09ed7a8cf 全局分段带)。
+    L2_bandwidth: 10000
+    # D2D 拷贝两段式带宽模型 (mt-47e003261d29, 标定锚同 H20SXM —
+    # 107 H20HGX141 graph S1 实测, 详见 H20SXM.copy_model 注记)。
+    copy_model: {alpha_us: 2.35, hbm_gbs: 3900, l2_gbs: 4500, l2_gate_mb: 20}
   link:
     D-D_type: nvlink
     H-D: 128
     D-D: 900
     HBD: 64
     North: 100
+    # mt-8dc1328a4010: 同 H20SXM 硅片/协议栈 — comm_alpha 补齐 (此前缺失,
+    # 全部 ccl 类型 alpha=0)。
+    comm_alpha: {allreduce: 25, allgather: 25, reduce_scatter: 25,
+                 gather: 25, broadcast: 25, barrier: 25, alltoall: 25}
+  efficiency:
+    # 同 H20SXM 硅片 (78 SM / 148 TFLOPS bf16), efficiency.yaml 曲线亦引用 H20SXM。
+    2D_fp16: 0.97
+    2D_fp8: 0.95
 L40S:
   compute:
     fp32: 45.8
@@ -276,3 +534,490 @@ L20:
     D-D: 1800
     HBD: 64
     North: 100
+GCU300:
+  compute:
+    fp32: 4.9
+    2D: 137.5
+    1D: ${multiply:1, ${.fp32}}
+    2D_fp16: ${multiply:2, ${.2D}}
+    2D_fp8: 0.0
+    RNG: ${multiply:0.25, ${.1D}}
+    SFU: ${multiply:0.25, ${.1D}}
+  storage:
+    L3: 48
+    L3_bandwidth: 600
+    L2: 0.0
+  link:
+    D-D_type: pcie
+    H-D: 128
+    D-D: 100
+    HBD: 1
+    North: 2
+  efficiency:
+    2D_fp16: 0.5
+    Batch_Dot_fp16: 0.5
+    FA_fp16: 0.5
+    FA_1D: 0.5
+    FA_parallel: 2
+    2D_fp8: 0
+    1D: 0.5
+    launch: 10
+    L3: 0.9
+    L3_bandwidth: 0.5
+    North_bandwidth: 0.5
+GCU400:
+  compute:
+    fp32: 6.8
+    2D: 173
+    1D: ${multiply:1, ${.fp32}}
+    2D_fp16: ${multiply:2, ${.2D}}
+    2D_fp8: ${multiply:4, ${.2D}}
+    RNG: ${multiply:0.25, ${.1D}}
+    SFU: ${multiply:0.25, ${.1D}}
+    core_clock: 1.5GHz
+    sip_count: 24
+  # mt-8dc1328a4010 (op-analyze r2): GCU normalize 3-kernel 多趟实测有效
+  # 带宽 ~0.12TB/s (2.8TB/s flat 的 4.4% — [1024,32768] fwd 2146.37µs
+  # 锚, t-3e5d2a2d537e GCU 域行校准)。单键显式表: 其余 pattern 按键回退
+  # 默认表 (efficiency.py 缺键回退语义, 本表不丢失 mean_copy 等默认)。
+  io_pattern_factors:
+    norm_multi: 0.044
+    # 轮五簇⑦ (mt-4d1606146cce): GCU TensorIterator 广播路径实测有效
+    # 2.3-3.45TB/s (=[15324,1,1152]+[1152] 行广播 106MB/38.21µs=2.77TB/s
+    # 主锚, [x,1,y,y]/[x,y,y] 族 10+ 行 0.64-0.96 中位) — H20 校准的
+    # 0.4 对 GCU 低估带宽近半 (ub 95.94µs vs 实测 38.21µs, ratio 0.40
+    # 出带); 缺省表 0.4 仅 H20 实证 (1.32-1.44TB/s@4TB/s)。
+    broadcast: 0.77
+  storage:
+    L3: 144
+    L3_bandwidth: 3600  # 训练3.6； 推理3.2 * 0.75【2.7】
+    L2: 40
+    # L2 有效带宽 (mt-e0b09ed7a8cf 全局分段带, 原 L2_BAND 校准值)。
+    L2_bandwidth: 7000
+  link:
+    D-D_type: nvlink
+    H-D: 128
+    D-D: 800
+    HBD: 64
+    North: 100
+    # alpha-beta comm 模型标定 (同 H20SXM 约定, 见该节注释):
+    # comm_alpha: L4E128 profile@70 GCU 快实例 ecclKernel_AllReduce_*_RING_SIMPLE
+    #   45-52µs floor → 45µs。
+    # comm_sync_wait: GCU L4E128 标量 AR 7 次/step, 每步合计 44260.4µs
+    #   (26.3/27.1ms + 11.6/10.9ms straggler 等待) → 摊销 6323µs/次。
+    #   (GCU 优化期数据仅作量级参考, 以 H20 为准)
+    # mt-8dc1328a4010 (op-analyze r2): gather/broadcast/barrier 补 alpha 键
+    # (H20SXM 同款修 — GCU ECCL 协议 floor 45µs)。
+    comm_alpha: {allreduce: 45, allgather: 45, reduce_scatter: 45,
+                 gather: 45, broadcast: 45, barrier: 45, alltoall: 45}
+    comm_sync_wait: {max_bytes: 64, allreduce: 6323}
+  efficiency:
+    2D_fp16: 0.95
+    Batch_Dot_fp16: 0.8
+    FA_fp16: 0.38
+    2D_fp8: 0.85
+    FA_parallel: 2
+    1D: 0.9
+    # mt-9179badea771 (P1-3 GCU 侧校准轮, 2026-10-29): launch 4→13µs。
+    #   证据 (L4E128 profile@70 GCU rank-0 原始 profile, 41,388 kernel):
+    #   无一 kernel <7.3µs; launch-bound 低簇 p50 — binary 14.13 (n=277)
+    #   / copy 13.66 (n=175) / sigmoid 13.45 (n=66) / sum 13.47 (n=369)
+    #   / cat 12.77 (n=10) / fill 14.86 (n=8805); 二进制 ADD 下限 13.06µs
+    #   (n=3188, 无小子簇)。4µs 建模值无任何实例支撑 → 13µs (各族低簇
+    #   p50 中枢, floor+微小 io 余量)。加法叠加 (hardware_base.exec:
+    #   max(compute, io) + launch) → 全行 +9µs 传播。GCU400PCIE/GCU500
+    #   同族 SKU 待各自 profile 证据后再对齐。
+    launch: 13
+    L3: 0.9
+    L3_bandwidth: 0.8
+    # GDN decode 效率面体积轴 (mt-01e7e393f88c ②, 2026-11-21, 承 GDN 状态面
+    # 对账定谳 t-60e6492a3135 + 反演 x=0.897 / reconciliation t-04261c0a94c2):
+    # 旧平坦键 0.75 (initial commit 16160cb 老值, 无节点溯源) 改体积轴 —
+    # decode io (compute_L3_BW decoding=True 腿) 按 io 字节体积 log 轴分段
+    # 线性插值 (_anchor_interp), 仅作用于 op_type='1D' io-bound 串行族
+    # (GDN 状态流 — 锚采于 GDN 状态流体积); 2D GEMM 权重流 / FA KV 流维
+    # 持 legacy 平坦 L3_bandwidth_s (各有独立校准面, mok4l lm_head decode
+    # 行零漂):
+    #   < 2^28B (256MiB = bs64 fp32 / bs128 bf16 GDN 状态流体积) 回退
+    #     below_first 0.75 平坦 (legacy) — 小体积 decode 行 (mok4l bs2 /
+    #     q35 bs32 / glue ops) 零漂;
+    #   2^28B → 0.80: 大流段起点 (标准 L3_bandwidth 曲线 [80,1.2,16.5]
+    #     plateau 口径 — "bs≥64 时状态流是大流" (reconciliation §7-2));
+    #   2^30B (bs512 bf16 状态流 1.07GB) → 0.83 实测锚: P76 65 L600 同窗
+    #     dprobe 32.6GB/10.95ms = 2.98TB/s = 0.83×3.6T 物理峰
+    #     (runs/t-dd5f613eac5e/p76_dprobe/op_join_bs512.json);
+    #   > 2^30B clamp 0.83 — 大流 plateau 0.80-0.94 带内保守值 (C2 sweep
+    #     0.84-1.09 cap 1.0 / fwd_h 状态写 0.96 同带互证; T2 62 标定批
+    #     q36_calib_t2 落地后逐键替换)。
+    # 与 HBM 有效 3.2T / 物理 3.6T 用户裁定口径互证: 0.83×3.6T = 2.99TB/s
+    #   ≈ 实测 2.98 (= 3.2T 有效界 93%), 带内不超峰 (超峰误判防复发)。
+    L3_bandwidth_s:
+      anchors: [[268435456, 0.80], [1073741824, 0.83]]
+      below_first: 0.75
+  compute_pattern_factors:
+    # Grouped GEMM (MoE E>64 experts, per-expert M<512): GCU TEGroupedMLP 多 stream
+    # matmul400 路径 — 每次调用 8 kernel (fc1 bias / fc2 no-bias), 每 expert GEMM
+    # M 极小 (~255 avg, 不均匀), stream 间实际串行 + 16 kernel launch/sync 间隙。
+    # 实测 (dsv4 L4E128 fwd): fc1 [128,255,2048]x[128,2048,1024] + fc2
+    # [128,255,512]x[128,512,2048] = 205.5 GFLOPs / 2236.4µs = 91.9 TFLOPS
+    # = 26.6% peak (346 TFLOPS) → 0.95 × 0.28 = 0.266 有效效率。
+    # 校准后 theory fwd 2239µs (gap +0.1%), 修复前 632.7µs (0.28x 低估)。
+    # 大 M dense GEMM (op::MM / te::generic_gemm) 不走 grouped_gemm pattern, 不受影响。
+    grouped_gemm: 0.28
+    # EP-local grouped GEMM (16 experts/rank, M~2048): qwen3.5-35b L4E128 GCU
+    # timeline v4 锚点 (calib_round3, t-ed265ccbe870) — routed fc1 dense
+    # 30.25µs vs 实测 145.66µs (0.208) / routed fc2 17.12 vs 87.98 (0.195)
+    # → 0.20; grouped 窗口行 fc1 2330.61 / fc2 1407.72 同构 (与 P1 段 GCU
+    # 独立校准轮 mt-9179badea771 的 thin-GEMM 面互不重叠, 本键仅 EP
+    # grouped 语境)。
+    grouped_gemm_ep: 0.20
+    # mt-8dc1328a4010 (op-analyze r2): op::IdxAtomicPut 原子加延迟项折算 —
+    # GCU400 fp32 atomicAdd 实测 ~0.49ns/atomic (index_put K=4096 行
+    # 4115.14µs/8.39M), flops=10000 (H20 0.229ns×44T 锚定) 经本因子
+    # t = 10000·N/(6.8T×3.0) ≈ 0.49ns·N 对齐。
+    atomic_add: 3.0
+  # C2 定稿 (2026-11-12, mt-d2c76a51613e b3n2 实测扫描腿, 承 provisional
+  # mt-2fcd80c9eeec; 65 L600 卡1 + 62 GCU410 卡3, 两腿逐点一致 max div
+  # 8.9%, 同硅互证; 证据 runs/q36_c2_sweep/q36_c2_sweep_{L600,GCU410}.json
+  # + q36_c2_fit_report.{json,md} — 三源 ±20% 验收 PASS, q35/HY 行复核
+  # 在带):
+  #   io_face (bf16 2B 口径 / 3.6T 物理峰): M_e=1/4 生产 trace 锚保留
+  #     (decode E_act=16 → 0.295, prefill E_act=128 → 0.71 — numalign 行
+  #     x 0.94-1.06 不可动); M_e≥8 tail 暂设 1.0 → 0.71 撤换: 扫描实证
+  #     E_act=128 面 M_e 4→8 平坦 (w13 1.07→1.05 / w2 0.83→0.82 isolated),
+  #     生产校准平延 0.71。
+  #   tf_face (大 (K,N) 家族腿 = q35/HY4 生产行族, flat 588.2T 基座不
+  #     变): anchors = (6144,4096) 腿 62/65 均值/588.2 — M_e 32/64/124/
+  #     256/512 = 155/305/419/491/521T; M_e=2048 保留 HY4 p32 生产锚 1.0
+  #     (640T≈flat, E_l=8 dense-like)。三源核对: 124 +11% vs 377T (0.641),
+  #     256 +13% vs 433T (0.736), 2048 0% — 全 ±20% 内; q35 numalign MoE
+  #     行 x_ka 1.002/1.003; HY4 pd8 1.077-1.103 / p32 0.919 在带。
+  #   扫描洞见 (单 m_e 曲线已证不充分): 同 m_e 下 (2048,1024)~0.32 /
+  #     (512,2048)~0.45-0.50 / (6144,4096)~0.79-0.89 饱和 — 2-2.5×
+  #     形状散布; 本曲线取大形状族, q36 自形 tf-bound 行 (M_e≥32) 将
+  #     偏低估 — per-shape anchor schema 扩展 follow-up (arch 裁决)。
+  #     E=128 扫描 flavor 在 M_e≥1024 读 0.79-0.80 (降), 1024 点 (0.801)
+  #     由 512→2048 插值吸收; 消费侧注记: q36_op_module_align._b3n2_moe
+  #     tf_face 除子为 peak2d MM 探针 (fp16 口径 327.4T 非 588.2T),
+  #     现 tf-bound 行为零 (q36 行全 m_e≤4 io-bound), latent — 同
+  #     follow-up 一并裁决。
+  # C7T 锚腿验证 (2026-11-12, mt-c19fe84f885b, 65 卡3 容器 q36_c7t_65 同栈
+  #   q36sgl_stack:mb_sglm31_fixed_1101; 锚值本体 = C2 定稿不动, 本注记仅
+  #   追加验证证据): 共享点 (2048,1024) me1 复测 136.36µs vs C2 136.71µs
+  #   = +0.3% 双源 PASS; io_face M_e=1 锚 0.295 (E_act=16 decode 口径) 由
+  #   mok_align decode trace 行 (E128 M16 K2048 N1024, meas 60.5-63.9µs)
+  #   复算 io_eff ≈0.31 在带; q36 自形点 (2048,768) w13 E_act=128 实测
+  #   me1/me8 io_eff 0.547/0.541 (204.51/207.69µs) — vs 大形状族 M_e=1
+  #   锚 0.295 差 1.85× = 形状+E_act 双轴散布首批自形实证 (per-shape
+  #   schema follow-up 证据, 非曲线 FAIL); 证据 runs/t-1f49042f96db/
+  #   gcu65_c7t/ + docs/q36_c7t_triton_anchor_65_20261112.md §4。
+  grouped_gemm_fp8_b3n2:
+    # [锚源勘正 2026-11-21, mt-ef30abbe1ebc 用户直令 (handoff m-5f2c7dfaa251)]:
+    # 旧 io_face/io_face_e_act 锚 0.295 (m_e=1/e_act=16) 系 4L mok bf16 serve
+    # trace 实现 kernel BW 效率 (io_eff≈0.31 在带复算) — 违反对齐原则 v2
+    # L20「禁止用 GCU 当前实现拟合效率曲线」。硬件微基准反证 (C2 b3n2
+    # 专用 sweep harness, mt-d2c76a51613e, 65 L600 card1/62 GCU410 card3,
+    # 非 serve trace): 同族 kernel E=128 权重流 (537/268MB) 实测 3.02-3.93
+    # TB/s = 0.84-1.09×3.6T 标称峰 (io_face_evidence_small_me: w2_512x2048
+    # 0.816-0.84 / w13_2048x1024 1.028-1.063; w13_6144x4096 1.452-1.478 超
+    # 标称峰 → cap 1.0, 分母 3.6T 规格面保守注记) — 硬件权重流近峰, 0.295
+    # 为实现层非硬件层。bf16 透镜口径注记 (mt-01e7e393f88c ④, 2026-11-21,
+    # GDN 状态面勘正后继 — 防超峰误判复发): w13_6144x4096 的 1.452-1.478×3.6T
+    # 为 bf16 透镜读数 (fp8 kernel 时间 × bf16 字节数换算), 非物理带宽 —
+    # 物理 fp8 权重流 (3.22GB, m_e=1) 实测 2.77TB/s = 0.77×3.6T 带内
+    # (reconciliation t-04261c0a94c2 §4.2 谱表), 物理流量从未超 3.6T 峰;
+    # 跨 dtype 字节/时间混算读出的「超峰」均为透镜口径伪影, 勿据其反推
+    # 混合层级带宽基准 (GDN 45GB/4.11TB/s 超峰误判同形态已定谳为字节
+    # 基数算错 — decomposition §2)。
+    # 改锚硬件架构标准带宽利用率曲线:
+    #   io_face (m_e 轴, sweep 实测带 m_e 1-8 @E=128): q36 形状族字节加权包
+    #     络 = w13(2048,1024) cap 1.0 ×2 + w2(512,2048) 0.82-0.84 ×1 (字节
+    #     2:1) → 0.94 平;
+    #   io_face_e_act (体积轴): e_act=128 锚 0.94 (sweep 字节加权包络);
+    #     e_act=16 锚 0.80 (体积外推 — 50MB 流按标准曲线 L3_bandwidth
+    #     [80,1.2,16.5] M2 定稿 plateau 口径, Excel 清洁带 65-86%@51MB 同
+    #     带; 低于 sweep 最小案例 268MB 无实测点, 外推标注)。
+    # 新旧锚对照: io_face [[1,0.295],[4,0.71],[8,0.71]] → [[1,0.94],[8,0.94]];
+    #   io_face_e_act [[16,0.295],[128,0.71]] → [[16,0.80],[128,0.94]];
+    #   tf_face/tf_face_shapes 不变 (C2 sweep 拟合 + q35 Excel t_tf 锚互证,
+    #   无 mok trace 污染面)。
+    # 影响面: q36 GCU fp8/bf16 decode 理论列 (FUSED_MOE_FACE_CFG:
+    #   op::FusedMoEGemm 双 dtype 均消费本键) MoE io 腿上修 busy 降; bf16
+    #   prefill io 治理段同动; H20SXM face 不动 (ladder 零漂门)。A2/A3 轴
+    #   行与 C2 验收带随 face 漂移 → guard 基线随本轮重锚 (源件恢复真重跑
+    #   循卡 mt-1260609c3d22); 残余 >100% 行归独立 token 模型上界 + 非锚
+    #   面组件 (GDN/dense legs) 校准面裁决, 禁贴生产实测反解 (v2 §2)。
+    # 旧 bpe 腿注保留 (mt-6bceba4940c2/mt-499b4e077d07, 2026-11-20): fp8
+    #   serve 权重流物理宽度 fp8_weight_bpe=1 (Excel bpe=2 契约解除, H20
+    #   同口径; 旧 bpe=2 字节 2× 高估 — bs512 理论 63.3ms vs dprobe 实测
+    #   单波 MoE busy 11.8ms 物理不可能)。
+    fp8_weight_bpe: 1
+    io_face:
+      anchors: [[1, 0.94], [8, 0.94]]
+    # C16 e_act 多组并发轴 (M1a-3 接线, mt-9903443582f9): e_act≥16 沿体积轴插值
+    # (16→0.80 标准曲线体积外推, 128→0.94 sweep 包络 — 锚源勘正 mt-ef30abbe1ebc,
+    # 旧 (16,0.295)/(128,0.71) mok trace 锚废除) / <16 回退 legacy io_face(m_e)
+    # (sweep 实测带 0.94)。q35 A3 行 e_act=256 → clamp 0.94, HY4 pd8 E_l=8 →
+    # legacy (行值随锚源勘正漂移, A2/A3 真重跑 + guard 循上方影响面注记)。
+    io_face_e_act:
+      anchors: [[16, 0.80], [128, 0.94]]
+    tf_face:
+      anchors: [[32, 0.264], [64, 0.519], [124, 0.712], [256, 0.834], [512, 0.886], [2048, 1.0]]
+    # M2 (2026-11-13, mt-9903443582f9): per-shape tf 锚 — (512,2048) w2 小形状
+    # 族 (C2 定稿 follow-up "per-shape anchor schema" 落地项; v2 §2 复合面
+    # Excel 定标)。authority: q35 stage2 行 th=488.99µs @65536x512x2048 (E256,
+    # m_e=256) → tf 隐含 0.476 (Excel 自身 io-bound t_bw=1170.58GB/s, 物理 AI
+    # 240>ridge 163 → tf 腿承接); 其余 m_e 点结构 = C2 sweep GCU410 (512,2048)
+    # w2 腿 0.387@124 / 0.483@1024 / 0.497@2048 (L600 同带 0.459-0.502), 256
+    # 点 Excel 0.476 高于 sweep 0.446-0.459 +4~7% = 该点可见优化余量 (M4 轴)。
+    # 匹配 (K,N)=(512,2048) 的 b3n2 调用走本表; 其余形状 (含 stage1
+    # (2048,1024), Excel t_tf=486T≈generic 0.834 同带) 走 tf_face generic
+    # (大形状族)。消费: hardware_base.grouped_gemm_b3n2_eff(shape=)。
+    tf_face_shapes:
+      "512x2048":
+        anchors: [[124, 0.387], [256, 0.476], [1024, 0.483], [2048, 0.497]]
+  # q35rl bf16 fused MoE face (2026-11-16, q35rl Libra vpd 现状锚 provisional,
+  #   bf16 sweep 定稿 follow-up): vllm invoke_fused_moe_non_gather stage1/2
+  #   (E256/top8, K=2048, MF=512) — 与 fp8 b3n2 face 不同 kernel 族, 单独
+  #   face 键; H20SXM 无 bf16 grouped 锚不配置 (回退标准 roofline, 同 fp8
+  #   tf_face 惯例)。e_act 口径 = 期望触达专家 E×(1-(1-topk/E)^m_tok)
+  #   (uniform 假设; 未触达专家权重不读 — bs80 decode 实测 289.56µs×0.94
+  #   反解 234 专家 ≈ uniform 期望 235.8 互证; bs160 decode 147.39µs 隐含
+  #   BW 7.2TB/s>峰 → RL 同策略 rollout 路由集中 e_act<期望, 该面证据记
+  #   concentration 注记非锚)。
+  #   io_face: bs80 decode 合并锚 — stage1+stage2 floor 412.1µs (e_act=235.8
+  #     uniform 期望字节) vs 实测 438.61µs → 0.94 (3.39TB/s / 3.6T 物理峰,
+  #     stage1 0.949 / stage2 0.922 分腿同带); m_e=640/235.8≈2.5。
+  #   tf_face: prefill m_e=193.6 锚 (2D_fp16=346T 基座) — stage1 (2048,1024)
+  #     实测 1075.09µs → 193.4T/346T = 0.559; stage2 (512,2048) 实测
+  #     577.67µs → 179.9T/346T = 0.520 (fp8 w2 族 0.387-0.497 为不同
+  #     flavor/基座 588.2T, 不互证)。Libra target (stage1 750.57µs → tf
+  #     0.80) = 其优化空间注记, 非锚 (v2: 现状锚 + target 记 headroom)。
+  #   e_act 实测路由直方图 (mt-4f299153d7fc / t-d766f6116fad, 2026-11-20):
+  #     run-conf feature.moe_e_act_hist 指向直方图 JSON 时, op 侧 e_act
+  #     uniform distinct 期望 → 实测 per-layer 边际独立模型推导 (通道②语义
+  #     输入修正; 数据 = q36 E-1 协议 82 H20 sglang expert_distribution_
+  #     recorder 六档 bench 池化, 40 层 × 256 专家; canonical 件
+  #     core/collections/op/performance/data/q36_e1_expert_hist.json,
+  #     provenance/caveat 见该文件 — 独立 token 模型为聚合边际可支撑的
+  #     非循环上界, bs512 逐步相关集中残余归校准面裁决)。
+  #   [锚源勘注记 2026-11-21, mt-ef30abbe1ebc]: io_face 0.94 值重归属 C2
+  #     sweep 硬件微基准字节加权包络 (w13(2048,1024) 1.045-1.059 cap 1.0
+  #     ×2 + w2(512,2048) 0.826-0.831 ×1 @m_e 2-4 → 0.94), 与 Libra vpd
+  #     现状 0.94 同值双源一致 (现状实现恰达硬件包络, 值零漂移); 旧注
+  #     「锚源 4L mok bf16 trace」系 provenance 违规 (v2 L20)。tf_face/
+  #     tf_face_shapes = q35rl Libra vpd 现状锚 provisional (本键仅供
+  #     q35rl 对拍轴, q36 列不消费 — op::FusedMoEGemmBF16 独立 face 键,
+  #     非理论天花板面); bf16 tf/w2 sweep 定稿 follow-up 另行立项。
+  grouped_gemm_bf16:
+    io_face:
+      anchors: [[2.5, 0.94]]
+    tf_face:
+      anchors: [[193.6, 0.559]]
+    tf_face_shapes:
+      "512x2048":
+        anchors: [[193.6, 0.520]]
+  # GDN decode SIP 串行链锚注记 (2026-11-12, mt-8901a9891a41 desk 锚重标,
+  #   t-917e6d22d0b3; 零行为变更 — 消费键数值零改动, 注记仅锚落档留痕):
+  #   q36 GDN decode rsqrt 形态臂 (op vllm.main_fused_recurrent_gated_delta_
+  #   rule_packed_decode, 220 平台 job j20261112020947_20000f68, graph-replay
+  #   device span 口径) 实测 13.73µs@bs2 击穿 v2 基线 ub 14.47µs (本 SKU
+  #   gdn_recurrent_decode 行 = 旧 1× 状态宽 io 1.47µs + launch 13 host-paced
+  #   口径; graph 口径下 13µs launch 地板非上界, bs1 真值 8.42µs)。kernel 真绑定
+  #   = SIP 串行链 (消融: 外积物化 37% + tile DMA 36% = 73% issue/物化; 带宽
+  #   615-1003GB/s = 峰值 21-35% / 算力 0.58 TFLOP/s 双非绑定), 新锚
+  #   lat(bs) = F + ceil(bs·HV/48)·c_item: F≈3.4µs, c_item 6.35µs (≥6 波) /
+  #   ~5.1µs (≤2 波), 6 点谱拟合 err ≤0.8%; bs2 三层锚 = SIP 链 13.73 (主锚,
+  #   x=1.00) / L0 纯内存下限 ~6.3 (8.44MB@2.88TB/s + F, 编译器域 DTE/DSM
+  #   前置) / 旧 ub 14.47 (失效存档)。现行 op::GDN_RecurrentFwd (r3 fp32-io,
+  #   gdn.py@54833f3) + exec 口径全谱失配 x: bs1 0.58 / bs2 0.86 / bs32 2.40 /
+  #   bs384 2.81 (双向) — SIP 链入模 (pattern factor / 专用 exec 项) 归 G1
+  #   校准线下卡; 证据 docs/q36_gdn_decode_rsqrt_anchor_20261112.md (factory
+  #   仓) §2-§4 + G2 终报 seq 83846。
+  # C11a (2026-11-12, mt-36ebd802baaf): GDN 串行链/小 grid 结构域曲线锚
+  # (62 GCU410 card3, vendored sglang sfla fla 生产同源 kernel; r4 契约
+  #   现状锚标 flavor; 全曲线 200 case 原始数据 model_benchmark_factory
+  #   runs/q36_c11a_serialgrid/q36_c11a_serialgrid_GCU410.{json,jsonl};
+  #   栈坑位四失败面 agent repo known-errors E-KRN-285 — int64
+  #   cu_seqlens 直调 SIP crash / fwd_h NoneState 编译 NoneType /
+  #   stages=2 冷启动崩 / grid.y·z 255 硬限)。
+  #   口径: per-call gcu event pair 中位 (20 iter) + burst 交叉核对,
+  #   无逐 iter sync, 每 case finite_ok; B=1, H=32, Hg=16, K=V=128,
+  #   BT=64, varlen int32, 单 kernel launch。
+  serial_grid_anchors:
+    # 小 grid IO 效率 eff(G) vs L3 物理峰 3.6TB/s (triton y=x+y 流式
+    # 64M-el bf16 384MB/call, warps=4, launch 地板已含): 峰带
+    # g∈[48,192] (2-8×SIP) 0.475-0.530; ≤24 (≤SIP 数) 陡降 (g1 0.013,
+    # 单 program 8344µs 串行流 46GB/s); ≥256 过订阅缓降 (4096→0.325);
+    # g64 凹陷 = 2.67 波尾量化签名 (腿 B 同位互证)。
+    small_grid_io_eff:
+      anchors: [[1, 0.013], [2, 0.027], [4, 0.053], [8, 0.104],
+                [16, 0.205], [24, 0.299], [32, 0.385], [48, 0.530],
+                [64, 0.375], [96, 0.519], [128, 0.475], [192, 0.494],
+                [256, 0.450], [384, 0.462], [512, 0.435],
+                [1024, 0.390], [2048, 0.393], [4096, 0.325]]
+    # 小 grid 2D dot 效率 eff(G) vs 2D_fp16 峰 346TFLOPS (per-program
+    # Σ32×dot[128,128,128], warps 最优): g≥48 平台 0.40-0.45 (~150TF);
+    # g1 单 program 串行 1.12µs/dot (1.1%) — 串行依赖链单 SIP 不满。
+    small_grid_dot_eff:
+      anchors: [[1, 0.011], [2, 0.020], [4, 0.044], [8, 0.081],
+                [16, 0.161], [24, 0.252], [32, 0.309], [48, 0.451],
+                [64, 0.315], [96, 0.440], [128, 0.401], [192, 0.442],
+                [256, 0.405], [384, 0.444], [512, 0.433],
+                [1024, 0.435], [2048, 0.449], [4096, 0.439]]
+    # 串行链步延迟 (合成 carry 依赖链, grid=128 收敛段 NT≥64):
+    #   elem 1.65µs/步 (BS=4096, step BW 0.63TB/s=17.5% 峰); dot
+    #   4.25µs/步 ([64,128]×[128,32], 15.9TF=4.6% 峰); NT≤4 段
+    #   launch 地板 (nt1 24.2-24.8µs), NT 8-32 过渡带。
+    serial_step:
+      elem_step_us: 1.65
+      dot_step_us: 4.25
+    # GDN 生产 kernel per-chunk 常数 (T 线性段, flavor:
+    # sglang-sfla-vendored varlen-int32): kkt 116.8-125.9 (BC=16
+    # 前向替代串行链, T512→16384 完全线性) / rwu 10.2-11.3 / chunk_o
+    # 29.9-31.4 (含 o 清零 fill; NT≤255 形态上限 grid.y 硬限,
+    # T16384 NT=256 OutOfResources 实证 → T≤16192) / cumsum 7.2-7.6。
+    gdn_chunk_us:
+      kkt_solve: 117.5
+      recompute_w_u: 10.4
+      chunk_o: 30.2
+      cumsum_scalar: 7.3
+    # fwd_h 结构域 (T 无关): NT 8→256 全程 67-78µs — 非 NT 串行延迟
+    # 主导 (128 program 并行递推, 每步 ~0.30µs): 小 NT launch 地板
+    # ~70µs; 大 NT h=(NT,H,V,K) 写带宽钉住 (NT256: 268MB/78µs≈3.45TB/s
+    # ≈96% L3 峰)。stages=2/1 双 flavor 无系统差 (0.88-1.10),
+    # stages=1 免冷启动崩 (E-KRN-285)。
+    fwd_h:
+      launch_floor_us: 70.0
+      h_write_bw_tbs: 3.4
+    # decode fused_recurrent (T=1): B 线性 ~137.5µs/seq (B1/2/4 =
+    # 157.6/292.4/570.1µs); grid.z=N·HV≤255 硬限 → B≤7@H=32 (B=8
+    # 256/B=64 2048 OutOfResources 实证) — 生产 decode 批面栈级上限。
+    # 与上注 rsqrt packed_decode (vllm 形态, graph 13.73µs@bs2) 为
+    # r4 分立 flavor (sglang-sfla wrapper eager 形态), 禁止跨 flavor
+    # 平均/互代。
+    gdn_decode_us_per_seq: 137.5
+GCU400PCIE:
+  compute:
+    fp32: 6.8
+    2D: 113.05
+    1D: ${multiply:1, ${.fp32}}
+    2D_fp16: ${multiply:2, ${.2D}}
+    2D_fp8: ${multiply:4, ${.2D}}
+    RNG: ${multiply:0.25, ${.1D}}
+    SFU: ${multiply:0.25, ${.1D}}
+  storage:
+    L3: 144
+    L3_bandwidth: 3200
+    L2: 40
+  link:
+    D-D_type: pcie
+    H-D: 128
+    D-D: 300
+    HBD: 4
+    North: 100
+  efficiency:
+    2D_fp16: 0.9
+    Batch_Dot_fp16: 0.8
+    FA_fp16: 0.75
+    FA_1D: 0.65
+    2D_fp8: 0.85
+    FA_parallel: 2
+    1D: 0.8
+    launch: 4
+    L3: 0.9
+    L3_bandwidth: 0.8
+    L3_bandwidth_s: 0.75
+GCU500:
+  compute:
+    fp32: 13.1
+    2D: 209.7
+    1D: ${multiply:1, ${.fp32}}
+    2D_fp16: ${multiply:2, ${.2D}}
+    2D_fp8: ${multiply:4, ${.2D}}
+    RNG: ${multiply:0.25, ${.1D}}
+    SFU: ${multiply:0.25, ${.1D}}
+    core_clock: 1.6GHz
+    sip_count: 32
+  storage:
+    L3: 288
+    L3_bandwidth: 7200
+    L2: 40
+  link:
+    D-D_type: nvlink
+    H-D: 128
+    D-D: 800
+    HBD: 64
+    North: 100
+  efficiency:
+    2D_fp16: 0.9
+    Batch_Dot_fp16: 0.8
+    FA_fp16: 0.7
+    FA_1D: 0.5
+    FA_parallel: 3
+    2D_fp8: 0.9
+    1D: 0.8
+    launch: 2
+    L3: 0.9
+    L3_bandwidth: 0.8
+GCU410_provisional:
+  # 62 (sse-jq-116-62) 8 卡 SKU 命名口径落地 — G7 终态定性 (决策 #4846,
+  # t-999fe950712a, canonical_container_and_sku.md §3): 同一 SKU 双名制,
+  # 台账面 GCU410 (用户终裁 + registry SoT) = 主键; 机读面 L600 (efsmi/lspci
+  # "Enflame L600", PCI 1e36:c042, torch_gcu major=4, 144GB) = 别名 (机读
+  # 匹配锚, hw_loader.get("L600") 解析到本条目)。
+  # provisional 后缀: 厂商官方确认 (驱动面出现 410 字样) 前保留 (G7 口径)。
+  # 勿与 GCU400 (70 节点 kmd 1.10.x 老驱动线, 同 major 不同卡) 混用 —
+  # 62 为 4.1.x 驱动线新卡, 效率曲线独立校准。
+  # ⚠ 数值 = GCU400 同族 provisional 继承 (mt-40c4b7563456 仅落命名,
+  # 未做 62 标定), 待 62 T2 校准批 (q36_calib_t2, launcher op=q36_align)
+  # 数据落地后逐键替换; pattern 因子含 70 节点标定溯源, 不代表 62 实测。
+  alias: [L600]
+  compute:
+    fp32: 6.8
+    2D: 173
+    1D: ${multiply:1, ${.fp32}}
+    2D_fp16: ${multiply:2, ${.2D}}
+    2D_fp8: ${multiply:4, ${.2D}}
+    RNG: ${multiply:0.25, ${.1D}}
+    SFU: ${multiply:0.25, ${.1D}}
+    core_clock: 1.5GHz
+    sip_count: 24
+  io_pattern_factors:
+    norm_multi: 0.044
+    broadcast: 0.77
+  storage:
+    L3: 144
+    L3_bandwidth: 3600
+    L2: 40
+    L2_bandwidth: 7000
+  link:
+    D-D_type: nvlink
+    H-D: 128
+    D-D: 800
+    HBD: 64
+    North: 100
+    comm_alpha: {allreduce: 45, allgather: 45, reduce_scatter: 45,
+                 gather: 45, broadcast: 45, barrier: 45, alltoall: 45}
+    comm_sync_wait: {max_bytes: 64, allreduce: 6323}
+  efficiency:
+    2D_fp16: 0.95
+    Batch_Dot_fp16: 0.8
+    FA_fp16: 0.38
+    2D_fp8: 0.85
+    FA_parallel: 2
+    1D: 0.9
+    launch: 13
+    L3: 0.9
+    L3_bandwidth: 0.8
+    # GDN decode 效率面体积轴 (mt-01e7e393f88c ②): 同 GCU400 键形 — bs512
+    # 实测锚 0.83 即采于本 SKU 硅 (65 L600 同窗 dprobe, alias L600→本条目),
+    # 非 provisional 继承值; 62 T2 校准批 (q36_calib_t2) 落地后逐键替换。
+    # 体积轴仅 op_type='1D' 族生效 (GDN 状态流), 2D/FA decode 行零漂。
+    L3_bandwidth_s:
+      anchors: [[268435456, 0.80], [1073741824, 0.83]]
+      below_first: 0.75
+  compute_pattern_factors:
+    grouped_gemm: 0.28
+    grouped_gemm_ep: 0.20
+    atomic_add: 3.0

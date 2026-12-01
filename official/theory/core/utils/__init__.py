@@ -14,7 +14,7 @@ def each_file(dir, endwith='', with_path=False):
             need_to_run = file_name.endswith(endwith) if isinstance(endwith, str) else any(file_name.endswith(k) for k in endwith)
             if need_to_run:
                 if with_path:
-                    yield path, os.path.join(path, file_name)
+                    yield file_name, os.path.join(path, file_name)
                 else:
                     yield os.path.join(path, file_name)
 

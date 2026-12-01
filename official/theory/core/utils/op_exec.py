@@ -1,53 +1,135 @@
 import argparse
+import math
+import os
+import re
 import numpy as np
 from tqdm import tqdm
 from theory.core.utils import each_file, read_file, read_json
 from theory.core.backend.hardware import hw_loader
 from theory.core.collections.op.performance import op_object
-import math
 
 hw_set = set()
+
+# Must match ``load_multi_op_readout`` default ``op_filters['IO']``.
+IO_CALIBRATION_OPS = frozenset(
+    {
+        "aten::add",
+        "aten::silu",
+        "aten::sub",
+        "aten::mul",
+        "aten::fill_",
+        "aten::copy_",
+        "aten::gelu",
+    }
+)
+
+# Unary / elementwise ops where both 1D-compute and IO utilization matter (multi-HW dual-metric .log).
+UNARY_1D_IO_REPORT_OPS = frozenset(
+    {
+        "aten::silu",
+        "aten::div",
+        "aten::cos",
+        "aten::sin",
+        "aten::sigmoid",
+    }
+)
+
+# Order for combined ``io_1d_pair`` bundle logs (silu → … → sigmoid).
+UNARY_1D_IO_PAIR_BUNDLE_ORDER = (
+    "aten::silu",
+    "aten::div",
+    "aten::cos",
+    "aten::sin",
+    "aten::sigmoid",
+)
+assert frozenset(UNARY_1D_IO_PAIR_BUNDLE_ORDER) == UNARY_1D_IO_REPORT_OPS
+
+# ``te::rmsnorm_fwd`` readouts (launcher table: M, N, input_shape [[M,N],[N]], …) for multi-HW 1D+IO wide logs.
+TE_RMSNORM_FWD_1D_IO_PAIR_OPS = frozenset(
+    {
+        "te::rmsnorm_fwd",
+    }
+)
+
+TE_RMSNORM_BWD_1D_IO_PAIR_OPS = frozenset(
+    {
+        "te::rmsnorm_bwd",
+    }
+)
+
+# Same set as ``load_multi_op_readout`` case ``FA`` (flash-attention family).
+FA_CALIBRATION_OPS = frozenset(
+    {
+        "flash_attn::flash_attn_qkvpacked_func",
+        "flash_attn::flash_attn_func",
+        "flash_attn::flash_attn_interface.flash_attn_func",
+        "aten::scaled_dot_product_attention",
+    }
+)
+
+
+def _op_name_from_readout_log(log_file: str, hw: str) -> str:
+    """Derive canonical op name from readout log basename (supports _2026-… dates, +bwd, etc.)."""
+    basename = os.path.basename(log_file)
+    body = basename[:-4] if basename.endswith(".log") else basename
+    if body.startswith(f"{hw}_"):
+        body = body[len(hw) + 1 :]
+    m = re.match(r"(.+?)_\d{4}-\d{2}-\d{2}_", body)
+    op_slug = m.group(1) if m else body
+    op_name = op_slug.replace("__", "::").replace("-", "::")
+    if "+" in op_name:
+        op_name = op_name.split("+", 1)[0]
+    aliases = {
+        "flash_attn_interface::flash_attn_func": "flash_attn::flash_attn_interface.flash_attn_func",
+    }
+    return aliases.get(op_name, op_name)
 
 def op_efficiency(hw: str,
         op_name: str,
         shape: list,
         duration: float,
         decoding: bool=False,
-        causal: bool=False,
+        causal=None,
         hw_cfg: dict=None,
-        upper_bound: bool=True):
+        upper_bound: bool=True,
+        **kwargs):
     backend = hw_loader.get(hw)
     if hw_cfg:
         for attr in hw_cfg:
             for key in hw_cfg[attr]:
                 backend.config(attr, key, hw_cfg[attr][key])
     backend.config('efficiency', 'upper_bound', upper_bound)
-    return op_object(op_name, shape, backend, duration, decoding=decoding, causal=causal)
+    print(f"op_efficiency: {op_name}, {shape}, {duration}, {decoding}, {causal}, {hw_cfg}, {upper_bound}, {kwargs}")
+    # exit()
+    return op_object(op_name, shape, backend, duration, decoding=decoding, causal=causal, **kwargs)
 
 
 def run_op(hw: str,
         op_name: str,
         shape: list,
         decoding: bool=False,
-        causal: bool=False,
+        causal=None,
         hw_cfg: dict=None,
-        upper_bound: bool=True):
+        upper_bound: bool=True,
+        direction: str=None,
+        **kwargs):
     backend = hw_loader.get(hw)
     if hw_cfg:
         for attr in hw_cfg:
             for key in hw_cfg[attr]:
                 backend.config(attr, key, hw_cfg[attr][key])
     backend.config('efficiency', 'upper_bound', upper_bound)
-    return op_object(op_name, shape, backend, decoding=decoding, causal=causal)
+    return op_object(op_name, shape, backend, decoding=decoding, causal=causal,
+                     direction=direction, **kwargs)
 
 
 class OpExecutor:
     """Class for executing and analyzing operations with hardware efficiency calculations."""
 
-    def run_op_calibration(self, method, case, input, recompute=True):
+    def run_op_calibration(self, method, case, input, recompute=True, op_filters=None):
         excluded_terms = ['flops', 'io', 'efficient', 'latency', 'op_type', 'params', 'activation', 'utilization', 'precision']
         self.data = {}
-        for hw, op_name, input_shape, duration_all, dtype, kwargs in self.load_multi_op_readout(case, input, excluded_terms):
+        for hw, op_name, input_shape, duration_all, dtype, kwargs in self.load_multi_op_readout(case, input, excluded_terms, op_filters):
             self.calibration_list = []
             hw_set.add(hw)
             duration = duration_all[0] if duration_all else None
@@ -70,19 +152,40 @@ class OpExecutor:
                     'efficiency_calib': [],
                     'efficiency_verify': [],
                 }
+            theory_efficiency = {}
             if recompute and duration:
                 theory_efficiency = op_efficiency(hw, op_name, input_shape, duration)
             if case == 'IO':
                 self.calibration_list.append('L3_bandwidth')
                 self.data[item]['select_group'] = ['io']
-                self.data[item]['x_data'].append(round(math.log(kwargs['io']), 2))
-                self.data[item]['efficiency'].append(round(theory_efficiency['io_utilization']*100 if recompute else eval(kwargs['io_efficiency'][:-1]), 2))
+                io_x = kwargs.get('io')
+                if io_x is None and theory_efficiency:
+                    io_x = theory_efficiency.get('io')
+                if io_x is None or (isinstance(io_x, (int, float)) and float(io_x) <= 0):
+                    continue
+                self.data[item]['x_data'].append(round(math.log(float(io_x)), 2))
+                if recompute:
+                    eff_io = round(theory_efficiency['io_utilization'] * 100, 2)
+                else:
+                    eff_io = round(eval(kwargs['io_efficiency'][:-1]), 2)
+                self.data[item]['efficiency'].append(eff_io)
                 self.data[item]['duration'].append(round(duration, 2))
             elif case == '2D':
                 self.calibration_list.append('2D_fp16')
                 self.data[item]['select_group'] = ['flops_2D']
-                self.data[item]['x_data'].append(round(math.log(kwargs['flops']), 2))
-                self.data[item]['efficiency'].append(round(eval(kwargs['flops_efficiency'][:-1]), 2))
+                flops_x = kwargs.get('flops')
+                if flops_x is None and theory_efficiency:
+                    flops_x = theory_efficiency.get('flops')
+                if flops_x is None or (isinstance(flops_x, (int, float)) and float(flops_x) <= 0):
+                    continue
+                self.data[item]['x_data'].append(round(math.log(float(flops_x)), 2))
+                if 'flops_efficiency' in kwargs:
+                    eff_2d = round(eval(kwargs['flops_efficiency'][:-1]), 2)
+                elif recompute and theory_efficiency:
+                    eff_2d = round(float(theory_efficiency.get('flops_utilization', 0)) * 100, 2)
+                else:
+                    continue
+                self.data[item]['efficiency'].append(eff_2d)
                 self.data[item]['duration'].append(round(duration, 2))
             elif case == '1D':
                 self.calibration_list.append('1D')
@@ -207,15 +310,16 @@ class OpExecutor:
         else:
             return data
 
-    def load_multi_op_readout(self, case, input, excluded_terms):
-        op_filters = {
-            'Launch': ['aten::contigous', 'aten::slice'],
-            'IO': ['aten::add', 'aten::silu', 'aten::sub', 'aten::mul', 'aten::fill_', 'aten::copy_', 'aten::gelu'],
-            '1D': ['apex::fused_layer_norm_cuda.forward', 'apex::fused_layer_norm_cuda.rms_forward', 'apex::fused_rotary_positional_embedding.backward', 'apex::fused_rotary_positional_embedding.forward'],
-            '2D': ['aten::mm', 'aten::baddbmm', 'aten::bmm'],
-            'Comm': ['c10d::all2all', 'c10d::allreduce', 'c10d::allgather', 'c10d::reduce_scatter'],
-            'FA': ['flash_attn::flash_attn_qkvpacked_func', 'flash_attn::flash_attn_func', 'flash_attn::flash_attn_interface.flash_attn_func', 'aten::scaled_dot_product_attention'],
-        }
+    def load_multi_op_readout(self, case, input, excluded_terms, op_filters=None):
+        if not op_filters:
+            op_filters = {
+                'Launch': ['aten::contigous', 'aten::slice'],
+                'IO': ['aten::add', 'aten::silu', 'aten::sub', 'aten::mul', 'aten::fill_', 'aten::copy_', 'aten::gelu'],
+                '1D': ['apex::fused_layer_norm_cuda.forward', 'apex::fused_layer_norm_cuda.rms_forward', 'apex::fused_rotary_positional_embedding.backward', 'apex::fused_rotary_positional_embedding.forward'],
+                '2D': ['aten::mm', 'aten::baddbmm', 'aten::bmm'],
+                'Comm': ['c10d::all2all', 'c10d::allreduce', 'c10d::allgather', 'c10d::reduce_scatter'],
+                'FA': ['flash_attn::flash_attn_qkvpacked_func', 'flash_attn::flash_attn_func', 'flash_attn::flash_attn_interface.flash_attn_func', 'aten::scaled_dot_product_attention'],
+            }
         for log_path, log_file in tqdm(list(each_file(input, '.log', True)), desc="Processing log files", unit="file"):
             hw = log_file.split('/')[-1].split('_')[0]
             # print("log_file",log_file)
@@ -224,9 +328,8 @@ class OpExecutor:
                 special_nameplace = '[small]_'
             elif '[long]_' in log_file:
                 special_nameplace = '[long]_'
-            op_name = log_file.split('_2025')[0].split(f'{hw}_')[1]
+            op_name = _op_name_from_readout_log(log_file, hw)
             op_name = op_name.replace('[small]_', '').replace('[long]_', '')
-            op_name = op_name.replace('__', '::').replace('-', '::')
             data = read_file('', log_file)
             schema = []
             formatted_data_solo = []
@@ -248,13 +351,314 @@ class OpExecutor:
                 else:
                     items = list(map(lambda x: x[1].strip() if schema[x[0]] in ['dtype', 'precision'] or any(k in x[1] for k in['%', '...', 'N/A'])  or x[1].strip() == '' else eval(x[1].strip()), enumerate(line)))
                     # print(list(items))
-                    input_shape = self.normalize_input_shape(items[schema.index('input_shape')])
-                    duration_all = [items[schema.index('duration_min(us)')],  items[schema.index('duration_mean(us)')], items[schema.index('duration_max(us)')]] if 'duration_min(us)' in schema else None
+                    if case == '2D' and '_tensor' in schema and '_tensor_1' in schema:
+                        input_shape = self.normalize_input_shape(
+                            [items[schema.index('_tensor')], items[schema.index('_tensor_1')]]
+                        )
+                    else:
+                        shape_col = next((c for c in ('input_shape', '_tensor') if c in schema), None)
+                        if shape_col is None:
+                            continue
+                        input_shape = self.normalize_input_shape(items[schema.index(shape_col)])
+                    if 'duration_min(us)' in schema:
+                        duration_all = [
+                            items[schema.index('duration_min(us)')],
+                            items[schema.index('duration_mean(us)')],
+                            items[schema.index('duration_max(us)')],
+                        ]
+                    elif 'duration_mean(us)' in schema:
+                        dm = items[schema.index('duration_mean(us)')]
+                        duration_all = [dm, dm, dm]
+                    else:
+                        duration_all = None
                     dtype = items[schema.index('dtype')]
                     kwargs = {}
                     for idx, field_name in custom_fields.items():
                         kwargs[field_name] = items[idx]
                     yield hw, op_name, input_shape, duration_all, dtype, kwargs
+
+    def iter_aten_mm_forward_rows(self, input_dir, excluded_terms=None):
+        """Yield one row per data line from forward-only ``aten-mm`` readout logs (skips ``+bwd`` files).
+
+        Yields:
+            tuple: (hw, input_shape, duration_min, dtype, m, k, n, tensor0_str, tensor1_str)
+        """
+        if excluded_terms is None:
+            excluded_terms = [
+                'flops', 'io', 'efficient', 'latency', 'op_type', 'params',
+                'activation', 'utilization', 'precision',
+            ]
+        case = '2D'
+        op_filters = {'2D': ['aten::mm']}
+        for _, log_file in each_file(input_dir, '.log', True):
+            base = os.path.basename(log_file)
+            if '+bwd' in base:
+                continue
+            hw = log_file.split('/')[-1].split('_')[0]
+            op_name = _op_name_from_readout_log(log_file, hw)
+            op_name = op_name.replace('[small]_', '').replace('[long]_', '')
+            if op_name not in op_filters[case]:
+                continue
+            if hw == 'A100SXM':
+                hw += '40G'
+            data = read_file('', log_file)
+            schema = []
+            for line in data:
+                line = line.strip().split('|')
+                if len(line) == 1:
+                    continue
+                line = line[1:-1]
+                if not schema:
+                    schema = list(map(lambda x: x.strip(), line))
+                    custom_fields = self.extract_custom_fields(schema, excluded_terms)
+                else:
+                    items = list(
+                        map(
+                            lambda x: x[1].strip()
+                            if schema[x[0]] in ['dtype', 'precision']
+                            or any(k in x[1] for k in ['%', '...', 'N/A'])
+                            or x[1].strip() == ''
+                            else eval(x[1].strip()),
+                            enumerate(line),
+                        )
+                    )
+                    if case == '2D' and '_tensor' in schema and '_tensor_1' in schema:
+                        input_shape = self.normalize_input_shape(
+                            [items[schema.index('_tensor')], items[schema.index('_tensor_1')]]
+                        )
+                    else:
+                        shape_col = next((c for c in ('input_shape', '_tensor') if c in schema), None)
+                        if shape_col is None:
+                            continue
+                        input_shape = self.normalize_input_shape(items[schema.index(shape_col)])
+                    if 'duration_min(us)' in schema:
+                        duration_min = items[schema.index('duration_min(us)')]
+                    elif 'duration_mean(us)' in schema:
+                        duration_min = items[schema.index('duration_mean(us)')]
+                    else:
+                        continue
+                    dtype = items[schema.index('dtype')]
+                    t0 = str(items[schema.index('_tensor')])
+                    t1 = str(items[schema.index('_tensor_1')])
+                    if all(c in schema for c in ('M', 'K', 'N')):
+                        m, k, n = items[schema.index('M')], items[schema.index('K')], items[schema.index('N')]
+                    else:
+                        m = input_shape[0][0]
+                        k = input_shape[0][1]
+                        n = input_shape[1][-1]
+                    yield (
+                        hw,
+                        input_shape,
+                        float(duration_min),
+                        str(dtype).strip(),
+                        int(m),
+                        int(k),
+                        int(n),
+                        t0,
+                        t1,
+                    )
+
+    def _iter_io_like_op_forward_rows(self, input_dir, allowed_ops, excluded_terms=None):
+        """Shared parser for IO-style readout logs (see ``iter_io_op_forward_rows``)."""
+        if excluded_terms is None:
+            excluded_terms = [
+                'flops', 'io', 'efficient', 'latency', 'op_type', 'params',
+                'activation', 'utilization', 'precision',
+            ]
+        skip_cols = {
+            'duration_mean(us)',
+            'duration_min(us)',
+            'duration_max(us)',
+            'theory_latency(us)',
+        }
+        for _, log_file in each_file(input_dir, '.log', True):
+            base = os.path.basename(log_file)
+            if '+bwd' in base:
+                continue
+            hw = log_file.split('/')[-1].split('_')[0]
+            op_name = _op_name_from_readout_log(log_file, hw)
+            op_name = op_name.replace('[small]_', '').replace('[long]_', '')
+            if op_name not in allowed_ops:
+                continue
+            if hw == 'A100SXM':
+                hw += '40G'
+            data = read_file('', log_file)
+            schema = []
+            for line in data:
+                line = line.strip().split('|')
+                if len(line) == 1:
+                    continue
+                line = line[1:-1]
+                if not schema:
+                    schema = list(map(lambda x: x.strip(), line))
+                    self.extract_custom_fields(schema, excluded_terms)
+                else:
+                    items = list(
+                        map(
+                            lambda x: x[1].strip()
+                            if schema[x[0]] in ['dtype', 'precision']
+                            or any(k in x[1] for k in ['%', '...', 'N/A'])
+                            or x[1].strip() == ''
+                            else eval(x[1].strip()),
+                            enumerate(line),
+                        )
+                    )
+                    if '_tensor' in schema and '_tensor_1' in schema:
+                        input_shape = self.normalize_input_shape(
+                            [items[schema.index('_tensor')], items[schema.index('_tensor_1')]]
+                        )
+                    else:
+                        shape_col = next((c for c in ('input_shape', '_tensor') if c in schema), None)
+                        if shape_col is None:
+                            continue
+                        input_shape = self.normalize_input_shape(items[schema.index(shape_col)])
+                    if 'duration_min(us)' in schema:
+                        duration_min = items[schema.index('duration_min(us)')]
+                    elif 'duration_mean(us)' in schema:
+                        duration_min = items[schema.index('duration_mean(us)')]
+                    else:
+                        continue
+                    dtype = str(items[schema.index('dtype')]).strip()
+                    op_info = {}
+                    for col in schema:
+                        if col in skip_cols:
+                            continue
+                        idx = schema.index(col)
+                        v = items[idx]
+                        if isinstance(v, (list, dict)):
+                            op_info[col] = str(v)
+                        else:
+                            op_info[col] = v
+                    key = (op_name, dtype, repr(input_shape))
+                    yield (
+                        hw,
+                        op_name,
+                        input_shape,
+                        float(duration_min),
+                        dtype,
+                        key,
+                        op_info,
+                    )
+
+    def iter_io_op_forward_rows(self, input_dir, excluded_terms=None):
+        """Yield one row per data line from forward IO readout logs (skips ``+bwd`` files).
+
+        Ops are those in ``IO_CALIBRATION_OPS`` (same set as ``load_multi_op_readout`` case ``IO``).
+        """
+        yield from self._iter_io_like_op_forward_rows(input_dir, IO_CALIBRATION_OPS, excluded_terms)
+
+    def iter_unary_1d_io_op_forward_rows(self, input_dir, excluded_terms=None):
+        """Same log layout as IO ops, filtered to ``UNARY_1D_IO_REPORT_OPS`` (silu/div/cos/sin/sigmoid)."""
+        yield from self._iter_io_like_op_forward_rows(
+            input_dir, UNARY_1D_IO_REPORT_OPS, excluded_terms
+        )
+
+    def iter_te_rmsnorm_fwd_io_pair_forward_rows(self, input_dir, excluded_terms=None):
+        """Forward rows for ``TE_RMSNORM_FWD_1D_IO_PAIR_OPS`` (same pipe-table parsing as IO / unary-1D)."""
+        yield from self._iter_io_like_op_forward_rows(
+            input_dir, TE_RMSNORM_FWD_1D_IO_PAIR_OPS, excluded_terms
+        )
+
+    def iter_te_rmsnorm_bwd_io_pair_forward_rows(self, input_dir, excluded_terms=None):
+        """Forward rows for ``TE_RMSNORM_BWD_1D_IO_PAIR_OPS`` (launcher ``te-rmsnorm_bwd`` readouts)."""
+        yield from self._iter_io_like_op_forward_rows(
+            input_dir, TE_RMSNORM_BWD_1D_IO_PAIR_OPS, excluded_terms
+        )
+
+    def iter_fa_forward_rows(self, input_dir, excluded_terms=None):
+        """Forward FA readout rows (``FA_CALIBRATION_OPS``): Q/K/V tensors, optional ``causal``; skips ``+bwd``."""
+        if excluded_terms is None:
+            excluded_terms = [
+                "flops",
+                "io",
+                "efficient",
+                "latency",
+                "op_type",
+                "params",
+                "activation",
+                "utilization",
+                "precision",
+            ]
+        skip_cols = {
+            "duration_mean(us)",
+            "duration_min(us)",
+            "duration_max(us)",
+            "theory_latency(us)",
+        }
+        for _, log_file in each_file(input_dir, ".log", True):
+            base = os.path.basename(log_file)
+            if "+bwd" in base:
+                continue
+            hw = log_file.split("/")[-1].split("_")[0]
+            op_name = _op_name_from_readout_log(log_file, hw)
+            op_name = op_name.replace("[small]_", "").replace("[long]_", "")
+            if op_name not in FA_CALIBRATION_OPS:
+                continue
+            if hw == "A100SXM":
+                hw += "40G"
+            data = read_file("", log_file)
+            schema = []
+            for line in data:
+                line = line.strip().split("|")
+                if len(line) == 1:
+                    continue
+                line = line[1:-1]
+                if not schema:
+                    schema = list(map(lambda x: x.strip(), line))
+                    self.extract_custom_fields(schema, excluded_terms)
+                else:
+                    items = list(
+                        map(
+                            lambda x: x[1].strip()
+                            if schema[x[0]] in ["dtype", "precision"]
+                            or any(k in x[1] for k in ["%", "...", "N/A"])
+                            or x[1].strip() == ""
+                            else eval(x[1].strip()),
+                            enumerate(line),
+                        )
+                    )
+                    if (
+                        "_tensor" not in schema
+                        or "_tensor_1" not in schema
+                        or "_tensor_2" not in schema
+                    ):
+                        continue
+                    input_shape = self.normalize_input_shape(
+                        [
+                            items[schema.index("_tensor")],
+                            items[schema.index("_tensor_1")],
+                            items[schema.index("_tensor_2")],
+                        ]
+                    )
+                    if "duration_min(us)" in schema:
+                        duration_min = items[schema.index("duration_min(us)")]
+                    elif "duration_mean(us)" in schema:
+                        duration_min = items[schema.index("duration_mean(us)")]
+                    else:
+                        continue
+                    dtype = str(items[schema.index("dtype")]).strip()
+                    causal = bool(items[schema.index("causal")]) if "causal" in schema else False
+                    op_info = {}
+                    for col in schema:
+                        if col in skip_cols:
+                            continue
+                        idx = schema.index(col)
+                        v = items[idx]
+                        if isinstance(v, (list, dict)):
+                            op_info[col] = str(v)
+                        else:
+                            op_info[col] = v
+                    key = (op_name, dtype, repr(input_shape), causal)
+                    yield (
+                        hw,
+                        op_name,
+                        input_shape,
+                        float(duration_min),
+                        dtype,
+                        key,
+                        op_info,
+                        causal,
+                    )
 
     def normalize_input_shape(self, shape):
         # If already in double brackets format, return as is

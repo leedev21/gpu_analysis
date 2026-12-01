@@ -2,305 +2,588 @@ op::Add:
   type: std,1D
   function: x+y
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    B: [1, 2, 4, 8, 32]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<BxNxH>, B:<BxNxH> -> <BxNxH>
-    - A:<NxH>, B:<NxH> -> <NxH>
-    - A:<NxH>, B:<Scalar> -> <NxH>
-    - A:<NxH>, B:<H> -> <NxH>
-    - A:<H>, B:<H> -> <H>
+  - A:<BxNxH>, B:<BxNxH> -> <BxNxH>
+  - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<Scalar> -> <NxH>
+  - A:<NxH>, B:<H> -> <NxH>
+  - A:<H>, B:<H> -> <H>
   precision:
     ulp:
       fp16: 0
       fp32: 0
   flops: 1
   io: 3
-
 op::Mul:
   type: std,1D
   function: x*y
   size:
-    B: [1, 2, 4, 8, 32]
-    K: [1]
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    K:
+    - 1
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<NxH>, B:<NxH> -> <NxH>
-    - A:<NxH>, B:<H> -> <NxH>
-    - A:<H>, B:<H> -> <H>
-    - A:<BxNxH>, B:<BxNx1> -> <BxNxH>
-    - A:<NxH>, B:<Nx1> -> <NxH>
-    - A:<BxKxNxH>, B:<Scalar> -> <BxKxNxH>
-    - A:<BxNxH>, B:<Scalar> -> <BxNxH>
-    - A:<NxH>, B:<Scalar> -> <NxH>
-    - A:<H>, B:<Scalar> -> <H>
+  - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<H> -> <NxH>
+  - A:<H>, B:<H> -> <H>
+  - A:<BxNxH>, B:<BxNx1> -> <BxNxH>
+  - A:<NxH>, B:<Nx1> -> <NxH>
+  - A:<BxKxNxH>, B:<Scalar> -> <BxKxNxH>
+  - A:<BxNxH>, B:<Scalar> -> <BxNxH>
+  - A:<NxH>, B:<Scalar> -> <NxH>
+  - A:<H>, B:<Scalar> -> <H>
   precision:
     ulp:
       fp16: 0
       fp32: 0
   flops: 1
   io: 3
-
 op::Div:
   type: std,1D
   function: x/y
   size:
-    B: [1, 2, 4, 8, 32]
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
+  flops: 1
+  io: 3
   schema:
-    - A:<NxH>, B:<NxH> -> <NxH>
-    - A:<NxH>, B:<Nx1> -> <NxH>
-    - A:<NxH>, B:<H> -> <NxH>
-    - A:<BxNxH>, B:<BxNx1> -> <BxNxH>
-    - A:<NxH>, B:<Nx1> -> <NxH>
-    - A:<BxNxH>, B:<Scalar> -> <BxNxH>
-    - A:<NxH>, B:<Scalar> -> <NxH>
-    - A:<H>, B:<Scalar> -> <H>
+  - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<Nx1> -> <NxH>
+  - A:<NxH>, B:<H> -> <NxH>
+  - A:<BxNxH>, B:<BxNx1> -> <BxNxH>
+  - A:<NxH>, B:<Nx1> -> <NxH>
+  - A:<BxNxH>, B:<Scalar> -> <BxNxH>
+  - A:<NxH>, B:<Scalar> -> <NxH>
+  - A:<H>, B:<Scalar> -> <H>
   precision:
     ulp:
       fp16: 2
       fp32: 2
-  flops: 1
-  io: 3
-  support_safety_acc: True
-
+  support_safety_acc: true
 op::Sub:
   type: std,1D
   function: x-y
   size:
-    B: [1, 2, 4, 8, 32]
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
+  flops: 1
+  io: 3
   schema:
-    - A:<NxH>, B:<NxH> -> <NxH>
-    - A:<NxH>, B:<Nx1> -> <NxH>
-    - A:<NxH>, B:<H> -> <NxH>
-    - A:<BxNxH>, B:<BxNx1> -> <BxNxH>
-    - A:<NxH>, B:<Nx1> -> <NxH>
-    - A:<Nx1>, B:<NxH> -> <NxH>
-    - A:<BxNxH>, B:<Scalar> -> <BxNxH>
-    - A:<NxH>, B:<Scalar> -> <NxH>
-    - A:<H>, B:<Scalar> -> <H>
+  - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<Nx1> -> <NxH>
+  - A:<NxH>, B:<H> -> <NxH>
+  - A:<BxNxH>, B:<BxNx1> -> <BxNxH>
+  - A:<NxH>, B:<Nx1> -> <NxH>
+  - A:<Nx1>, B:<NxH> -> <NxH>
+  - A:<BxNxH>, B:<Scalar> -> <BxNxH>
+  - A:<NxH>, B:<Scalar> -> <NxH>
+  - A:<H>, B:<Scalar> -> <H>
   precision:
     fp32: 0
-
 op::Sum:
   type: std,1D
   size:
-    B: [1, 2, 4, 8, 32]
-    N: [1, 2, 4, 8, 32, 4096]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<BxNxKxMxH> -> <BxNx1xMxH>
-    - input:<NxKxH> -> <NxK>
-    - input:<NxKxH> -> <KxH>
-    - input:<NxH> -> <Nx1>
-    - input:<NxH> -> <N>
-    - input:<NxH> -> <H>
-    - input:<N> -> <1>
+  - input:<BxNxKxMxH> -> <BxNx1xMxH>
+  - input:<NxKxH> -> <NxK>
+  - input:<NxKxH> -> <KxH>
+  - input:<NxH> -> <Nx1>
+  - input:<NxH> -> <N>
+  - input:<NxH> -> <H>
+  - input:<N> -> <1>
   flops: 1
-  io: 2
-
+  io: 1
 op::Mean:
   type: std,1D
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxKxH> -> <NxK>
-    - input:<NxKxH> -> <KxH>
-    - input:<NxH> -> <Nx1>
-    - input:<NxH> -> <N>
-    - input:<NxH> -> <H>
-    - input:<N> -> <1>
+  - input:<NxKxH> -> <NxK>
+  - input:<NxKxH> -> <KxH>
+  - input:<NxH> -> <Nx1>
+  - input:<NxH> -> <N>
+  - input:<NxH> -> <H>
+  - input:<N> -> <1>
   flops: 1
   io: 2
-
+op::NormTwo:
+  # aten::linalg_vector_norm (ord=2) fwd: 单 pass 归约 — 读 N 写标量
+  # (io=1N, 数值与 op::Sum 同口径; op-analyze 20261009-resid-h20-2 裁决①
+  # t-a1e0dc9f5852: fwd 实测 ~2.0TB/s eff @H20HGX141 bf16, 量级可用 —
+  # fwd 行全 aligned, 仅语义归属从 op::Sum 借用转正)。
+  # 复核批 20261111-opanalyze-e2e2 collect t-759b9fed5831 (mt-47e003261d29):
+  # T_fwd = max(1.5us floor, k_fwd*N); k_fwd(96G eager)=1.00~1.10 ps/elem,
+  # k_fwd(141G graph)=0.775~1.06; t-c09261969302 复现 <=6%; numel>=5e7
+  # 归约类禁 floor-only theory (修正③)。
+  type: std,1D
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 8
+    - 32
+    - 16384
+  schema:
+  - input:<N> -> <1>
+  flops: 1
+  io: 1
+op::NormTwoBwd:
+  # aten::linalg_vector_norm bwd 复合结构 (裁决① 数据包): autograd 链
+  # (div/mul/expand/sum) 等效 ~10.8 个全张量 pass — H20HGX141 bf16
+  # 54.6M-419.8M 实测 10.9-11.3ps/elem 恒定, bwd/fwd 10.48-11.04。
+  # 旧 op::Sum 借用口径隐含 bwd≈1×fwd, 欠估 ~10x (20260930-b1-measure-bwd
+  # 8 行 misaligned 全部来源, db_ratio 2.66-5.81)。
+  # 复核批 20261111-opanalyze-e2e2 collect t-759b9fed5831 (mt-47e003261d29):
+  # k_bwd=10.86~11.74 ps/elem (均值 11.43, 96G/141G 跨代差 <5%);
+  # 推荐 k_fwd_bwd=12.0 ps/elem (bwd 等效 ~13.4x fwd, 21.6B/elem vs 下限
+  # 4B); backfill 口径 (floor 175 + t_io*(1+10.8)) 四 shape db_ratio
+  # 1.00-1.18 >=1 — 12.0ps 为大 N 斜率参考, 小 N 靠 floor 项保 >=1。
+  type: std,1D
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 8
+    - 32
+    - 16384
+  schema:
+  - input:<N> -> <1>
+  flops: 1
+  io: 10.8
 op::Max:
   type: std,1D
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxKxH> -> <NxK>
-    - input:<NxKxH> -> <KxH>
-    - input:<NxH> -> <Nx1>
-    - input:<NxH> -> <N>
-    - input:<NxH> -> <H>
-    - input:<N> -> <1>
+  - input:<NxKxH> -> <NxK>
+  - input:<NxKxH> -> <KxH>
+  - input:<NxH> -> <Nx1>
+  - input:<NxH> -> <N>
+  - input:<NxH> -> <H>
+  - input:<N> -> <1>
   flops: 1
   io: 2
-
 op::Cos:
   type: std
   function: cosf(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    B: [1, 2, 4, 8]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxBxKxH> -> <NxBxKxH>
-    - input:<NxKxH> -> <NxKxH>
+  - input:<NxBxKxH> -> <NxBxKxH>
+  - input:<NxKxH> -> <NxKxH>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Sin:
   type: std
   function: sinf(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    B: [1, 2, 4, 8]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxBxKxH> -> <NxBxKxH>
-    - input:<NxKxH> -> <NxKxH>
+  - input:<NxBxKxH> -> <NxBxKxH>
+  - input:<NxKxH> -> <NxKxH>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Exp:
   type: std
   function: expf(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - A:<NxKxH>, B:<NxKxH> -> <NxKxH>
+  - A:<NxKxH>, B:<NxKxH> -> <NxKxH>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Exp2:
   type: std
   function: exp2f(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    B: [1, 2, 4, 8]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxBxKxH> -> <NxBxKxH>
-    - input:<NxKxH> -> <NxKxH>
+  - input:<NxBxKxH> -> <NxBxKxH>
+  - input:<NxKxH> -> <NxKxH>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Log:
   type: std
   function: logf(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    B: [1, 2, 4, 8]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxBxKxH> -> <NxBxKxH>
-    - input:<NxKxH> -> <NxKxH>
-    - input:<NxH> -> <NxH>
+  - input:<NxBxKxH> -> <NxBxKxH>
+  - input:<NxKxH> -> <NxKxH>
+  - input:<NxH> -> <NxH>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Pow:
   type: std
   function: powf(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    B: [1, 2, 4, 8]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxBxKxH> -> <NxBxKxH>
-    - input:<NxKxH> -> <NxKxH>
-    - input:<N> -> <N>
+  - input:<NxBxKxH> -> <NxBxKxH>
+  - input:<NxKxH> -> <NxKxH>
+  - input:<N> -> <N>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Sqrt:
   type: std
   function: sqrtf(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    B: [1, 2, 4, 8]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 8
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxBxKxH> -> <NxBxKxH>
-    - input:<NxKxH> -> <NxKxH>
+  - input:<NxBxKxH> -> <NxBxKxH>
+  - input:<NxKxH> -> <NxKxH>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Ceil:
   type: std
   function: ceilf(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<NxH> -> <NxH>
-    - A:<N> -> <N>
+  - A:<NxH> -> <NxH>
+  - A:<N> -> <N>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Tanh:
   type: std
   function: tanhf(x)
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<NxH> -> <NxH>
+  - A:<NxH> -> <NxH>
   precision:
     ulp:
       fp32: 2
   flops:
     SFU: 1
   io: 2
-
 op::Silu:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<NxH> -> <NxH>
+  - A:<NxH> -> <NxH>
   distributions:
     grad_output: input
   precision:
@@ -309,14 +592,89 @@ op::Silu:
   flops:
     SFU: 1
   io: 2
-
+op::SiluAndMul:
+  # vllm/sgl silu_and_mul 精确口径 (2026-11-16, q35rl bf16 补面): 读 up_gate
+  # [N,2H] 写 out [N,H] — io = (2H 读 + H 写)/(2H) = 1.5×input-elem。既有
+  # trace 映射 vllm::silu_and_mul→op::Silu (io:2 单张量近似) 保留不动零漂移;
+  # 精确行直接调本条目。SFU = sigmoid exp per gate elem = 0.5/el-input;
+  # 1D ≈ 2 (σ 链 mul + gate·up mul + scale)。
+  # 锚: q35rl vllm GCU 实测 [6196,1024] busy 12.08µs (本模型 ~11.3µs ✅) /
+  # [49568,1024] 60.44-60.89µs; 其优化 target 53.66µs 同带 (互证)。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 512
+    - 1024
+    - 2048
+    - 4096
+  schema:
+  - up_gate:<Nx2H> -> <NxH>
+  distributions:
+    grad_output: input
+  precision:
+    ulp:
+      fp32: 2
+  flops:
+    1D: 2
+    SFU: 0.5
+  io: 1.5
+op::RotaryEmbFwd:
+  # vllm rotary_embedding (qwen partial-rope, in-place q+k) contiguous 口径
+  # (2026-11-16, q35rl bf16 补面): io = 2×(q+k) el (in-place rw); flops =
+  # op::Rope 16/el × rotary_percent 0.25 (qwen3.5: 仅 25% head 维参与旋转,
+  # D_rot=64/256 — 16/el 全维口径会使 1D 面 compute-bound 83.7µs > 实测,
+  # 反物理) → 1D 4/el; SFU 2×0.25=0.5 (sin/cos 仅旋转段)。
+  # op::Rope 的 io_pattern: strided (GPU 逐例校准) 对 vllm GCU 形态过惩
+  # (502µs vs 实测 39.7µs 近带宽优), 故独立条目不覆盖既有 Rope 消费面。
+  # 锚: q35rl vllm GCU 实测 q18h×256×6196tok busy 39.66µs (本模型
+  # ~44µs, io 114MB@2.88TB/s=39.6+launch) ✅; 其 target==busy。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
+  schema:
+  - q:<NxH> -> <NxH>
+  distributions:
+    t: input
+  precision:
+    ulp:
+      fp32: 2
+  flops:
+    1D: 4
+    SFU: 0.5
+  io: 2
 op::SigmoidFwd:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<NxH> -> <NxH>
+  - A:<NxH> -> <NxH>
   distributions:
     grad_output: input
   precision:
@@ -325,14 +683,22 @@ op::SigmoidFwd:
   flops:
     SFU: 1
   io: 2
-
 op::SigmoidBwd:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<NxH> -> <NxH>
   distributions:
     A: grad
   precision:
@@ -341,17 +707,29 @@ op::SigmoidBwd:
   flops:
     SFU: 1
   io: 2
-
 op::Topk:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    B: [1, 2, 4]
-    K: [8]
-    Top: [2]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 4096
+    K:
+    - 8
+    - 64
+    Top:
+    - 2
   schema:
-    - A:<NxBxK> -> <NxBxTop>, <NxBxTop>
-    - A:<NxK> -> <NxTop>, <NxTop>
+  - A:<NxBxK> -> <NxBxTop>, <NxBxTop>
+  - A:<NxK> -> <NxTop>, <NxTop>
   distributions:
     grad_output: input
   precision:
@@ -360,14 +738,138 @@ op::Topk:
   flops:
     SFU: 1
   io: 2
-
+op::TopkRadix:
+  type: std
+  function: 'aten::topk radix-select (fp32 小K sync-bound 族, H20SXM [4096,64]
+    61µs 锚定): 4 radix pass × 256-bin histogram block-scan + sync + sorted
+    write, kernel latency/sync-bound。CASE-FAMILY 限定 (契约 v2): 本系数
+    (SFU 1114) 只锚 aten::topk fp32 小 K 路径; 跨设备外推须重锚。
+    fused router (vllm/sgl topk_softmax, moe_fused_gate) 用 op::TopkSoftmax
+    (bucket-parallel 扫描口径) — q35 numalign [8192,256] 实证: 本模型
+    1540µs vs Libra 5.95µs (257×, 跨族误用), TopkSoftmax 4-6µs 对齐。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 4096
+    K:
+    - 8
+    - 64
+    Top:
+    - 2
+    - 6
+    - 8
+  schema:
+  - A:<NxBxK> -> <NxBxTop>, <NxBxTop>
+  - A:<NxK> -> <NxTop>, <NxTop>
+  distributions:
+    grad_output: input
+  precision:
+    ulp:
+      fp32: 2
+  flops:
+    SFU: 1114
+  io: 2
+op::TopkSoftmax:
+  type: std
+  function: 'vllm/sgl fused router topk+softmax (topk_softmax_kernel,
+    moe_fused_gate; 2026-11-12 C5 修复): per-row bucket-parallel 扫描 —
+    256-bin histogram + selective 桶内比较链 + softmax 归一化, 非
+    sync-bound radix 串行 (对照 op::TopkRadix case-family 注记)。
+    flops = 1D 12/el (histogram 累加+桶扫描+max/sum 归一) + SFU 2/el
+    (exp); io = 读 A + 写 3×k (val fp32 + idx i32 + src i32) ≈ 2 el。
+    锚: q35 Libra [8192,256] th=5.95µs (纯 io 口径, t_bw=837.72GB/s)
+    vs 本模型 GCU400 ~4-6µs ✓; HY topk_per_row_radix [4369,30720] 实测
+    2053µs vs 本模型 ~351µs = 对方实现 util 0.07 gap (C8 优化标的,
+    非模型误差)。小 M 落 launch 地板 (GCU [64,128] 实测 16µs ≈ floor)。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    B:
+    - 1
+    - 2
+    - 4
+    - 4096
+    K:
+    - 8
+    - 64
+    - 128
+    - 256
+    - 32768
+    Top:
+    - 2
+    - 6
+    - 8
+  schema:
+  - A:<NxBxK> -> <NxBxTop>, <NxBxTop>, <NxBxTop>
+  - A:<NxK> -> <NxTop>, <NxTop>, <NxTop>
+  distributions:
+    grad_output: input
+  precision:
+    ulp:
+      fp32: 2
+  flops:
+    1D: 12
+    SFU: 2
+  io: 2
+op::TopkScoreBwd:
+  type: std,1D
+  function: 'TE MoE router topk backward (te::fused_topk_with_score_function_bwd,
+    B6 语义): routing_map bool [T,E] + intermediate f32 + grad_probs f32 ->
+    grad_logits f32 [T,E] (post-softmax 梯度散射回 logits 域)。处理域 =
+    grad_probs 形状 [nt,ne] (非 routing_map 物理形状 — 退化 case [T,1]
+    组 A100 实测 3.28-3.38µs 平坦与 T=1k..134M 无关实证); io = 13B/elem
+    (bool 1B + 3×f32 12B); graph 回放地板 3.4µs。轮十五·残差c 锚
+    (mt-4a0b0cef9330, binding 签名缺陷修复后重测 batch 20261026-r15c-
+    topkfix 30 组): A100PCIE t = max(3.4, 13·nt·ne/0.90e12·1e6), 30/30
+    ratio 0.84-1.60; sweep 由 op_theory_backfill _fused_topk_bwd_structural
+    路由承载, flat 系数仅 anchor 记录。'
+  size:
+    N:
+    - 4096
+    E:
+    - 64
+  schema:
+  - routing_map:<TxE>, intermediate:<TxK>, grad_probs:<NxE> -> grad_logits:<NxE>
+  distributions:
+    routing_map: input
+    intermediate: input
+    grad_probs: grad_output
+  precision:
+    ulp:
+      fp32: 2
+  flops:
+    SFU: 1
+  io: 6.5
 op::Sort:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<NxH> -> <NxH>
+  - A:<NxH> -> <NxH>
   distributions:
     grad_output: input
   precision:
@@ -376,14 +878,22 @@ op::Sort:
   flops:
     SFU: 1
   io: 2
-
 op::Sign:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - A:<NxH> -> <NxH>
+  - A:<NxH> -> <NxH>
   distributions:
     grad_output: input
   precision:
@@ -392,15 +902,23 @@ op::Sign:
   flops:
     SFU: 1
   io: 2
-
 op::RMSNormFwd:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - in:<NxH>, weight:<H> -> <NxH>
-    - in:<NxH>, weight:<H> -> <HxN>
+  - in:<NxH>, weight:<H> -> <NxH>
+  - in:<NxH>, weight:<H> -> <HxN>
   distributions:
     in: input
     weight: weight
@@ -408,28 +926,44 @@ op::RMSNormFwd:
     1D: 8
     SFU: 1
   io: 2
-
 op::RMSNormBwd:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - grad:<NxH> -> <NxH>, <H>
+  - grad:<NxH> -> <NxH>, <H>
   distributions:
     grad: grad
   flops:
     1D: 9
     SFU: 1
   io: 3
-
 op::LayerNormFwd:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - in:<NxH>, weight:<H> -> <N>
+  - in:<NxH>, weight:<H> -> <N>
   distributions:
     in: input
     weight: weight
@@ -437,42 +971,1627 @@ op::LayerNormFwd:
     1D: 8
     SFU: 1
   io: 2
-
 op::LayerNormBwd:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - grad:<NxH> -> <NxH>
+  - grad:<NxH> -> <NxH>
   distributions:
     grad: grad
   flops:
     1D: 9
     SFU: 1
   io: 3
-
 op::Base:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    H: [4096, 8192, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
   schema:
-    - grad:<NxH> -> <NxH>
+  - grad:<NxH> -> <NxH>
   distributions:
     grad: grad
   flops:
     1D: 9
     SFU: 1
   io: 3
-
 op::DTE:
   type: std
   size:
-    N: [1, 2, 4, 8, 32, 4096]
-    K: [1, 2, 4, 8]
-    H: [8, 32, 16384]
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
   schema:
-    - input:<NxKxH> -> <NxKxH>
+  - input:<NxKxH> -> <NxKxH>
   flops: 0
   io: 2
+op::Clone:
+  # 真 D2D 连续拷贝 (aten::clone/copy_/contiguous; op-analyze
+  # 20261111-opanalyze-e2e2 collect t-24cb27696eb1 裁决①,
+  # mt-47e003261d29): io=2N 同 op::DTE, latency 走两段式拷贝带宽模型
+  # (performance/memory_ops.py CopyModelMixin + device.yaml
+  # storage.copy_model): HBM 区 t=alpha+MB/3.9TB/s, L2 驻留区
+  # (<=20MB) t=MB/4.5TB/s — calibrated 口径专用, upper_bound /
+  # 未配置 HW / legacy_curve 豁免回落通用曲线。op::DTE 维持
+  # dtype-transform/索引代理借用口径 (index/constant_pad_nd 等) 不变。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    H:
+    - 8
+    - 32
+    - 16384
+  schema:
+  - input:<NxKxH> -> <NxKxH>
+  flops: 0
+  io: 2
+op::Cat:
+  type: std
+  function: '拼接 cat (mt-ff52cb0564c4): 读全部输入 Σin + 写输出 (cat 沿拼接维
+    out_numel = Σin_numel) → io = 2·Σin。行 D1..Dn 按张量分组连续分配
+    (io_unique 足迹); 大流量连续访问 (H20SXM [4M,4M] 2×1D: 33.5MB/8.46µs
+    = 3.96TB/s ≈ 99% peak — upper_bound 口径)。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 32
+    - 4096
+    - 4194304
+    H:
+    - 8
+    - 32
+    - 512
+    - 4096
+  schema:
+  - inputs:<NxH> -> <NxH>
+  flops: 0
+  io: 2
+op::Clamp:
+  type: std
+  function: '一元逐元素 clamp min/max (mt-ff52cb0564c4): 读 1 + 写 1 → io=2
+    (原 op::Base io=3 二元口径失真; H20SXM [4096,1024] 4.2M el: 16.8MB
+    /4TB/s/0.8 = 5.25µs + launch vs 实测 5.72µs ratio 0.85)。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 32
+    - 4096
+    H:
+    - 8
+    - 32
+    - 512
+    - 4096
+    - 16384
+  schema:
+  - input:<NxH> -> <NxH>
+  flops: 1
+  io: 2
+op::AddBcast:
+  type: std
+  function: '广播逐元素 add/mul (mt-ff52cb0564c4): TensorIterator 广播路径
+    (非向量化 index 数学) — 实测有效 BW ≈ 0.33-0.44×连续流。H20SXM
+    [4096,1,1,4096]+[4096,1,4,4096] out 67M: 403MB/304.5µs = 1.32TB/s
+    = 0.41× (4TB/s×0.8); [15324,1,1152]+[1152] 行广播 105.8MB/73.4µs
+    = 1.44TB/s = 0.45×。io=3 同 op::Add (广播读按 out 规模计)。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 32
+    - 4096
+    H:
+    - 8
+    - 32
+    - 512
+    - 4096
+    - 16384
+  schema:
+  - A:<NxH>, B:<1xH> -> <NxH>
+  - A:<Nx1xH>, B:<H> -> <NxH>
+  flops: 1
+  io: 3
+  io_pattern: broadcast
+op::AddScalar:
+  type: std
+  function: '标量 add (mt-ff52cb0564c4): A + alpha·标量 — 读 N + 写 N →
+    io=2 (op::Add io=3 的双张量读口径对标量变体虚高 1.5×; H20SXM
+    [24472,2048] 50M el: 200MB/60µs = 3.33TB/s = 83% peak 实证)。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 32
+    - 4096
+    H:
+    - 8
+    - 32
+    - 512
+    - 2048
+    - 4096
+  schema:
+  - A:<NxH>, Scalar -> <NxH>
+  flops: 1
+  io: 2
+op::ApplyExpertBias:
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    K:
+    - 8
+    - 64
+    - 128
+    - 256
+  schema:
+  - routing_map:<NxK> -> tokens_per_expert:<K>
+  flops: 1
+  io: 8.5
+  io_pattern: strided
+op::MoEUnpermute:
+  type: std
+  size:
+    P:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    - 32768
+    T:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 8
+    - 32
+    - 2048
+    - 4096
+    - 8192
+    W:
+    - 257
+  schema:
+  - inp:<PxH>, row_id_map:<TxW> -> <TxH>
+  flops: 2
+  io: 1.125
+  io_pattern: gather_scatter
+op::MoEPermute:
+  type: std
+  size:
+    T:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    E:
+    - 8
+    - 64
+    - 128
+    - 256
+    H:
+    - 8
+    - 32
+    - 2048
+    - 4096
+    - 8192
+    P:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 32768
+  schema:
+  - inp:<TxH>, routing_map:<TxE> -> <PxH>
+  flops: 2
+  io: 9.125
+  io_pattern: scatter
+op::ChunkSortFwd:
+  type: std
+  function: 'TE MoE chunk_sort_fwd 排序 (mt-ff52cb0564c4): inp [N,D] bf16 读 +
+    sorted_inp 写 + probs f32 [N] 重排 + row_id_map i32 [N] 写 → 主流量
+    2·N·D·2B (probs/map 项 <0.3% 忽略)。行分块协同访问 (expert-grouped) —
+    H20SXM [24298,4096]: 398.6MB/158.6µs = 2.51TB/s, 连续模型 0.8 eff
+    theory 124µs ratio 1.28 (scatter 0.3 口径 332µs ratio 0.48 出带,
+    实测支持连续口径)。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 32
+    - 24533
+    - 32875
+    H:
+    - 2048
+    - 3072
+    - 4096
+  schema:
+  - inp:<NxH>, split_sizes:<E>, sorted_idxs:<N>, probs:<N> -> <NxH>
+  flops: 0
+  io: 2
+op::ChunkSortBwd:
+  type: std
+  function: 'TE MoE chunk_sort_bwd 重排 (unpermute grad, mt-ff52cb0564c4):
+    permuted_act_grad [N,D] bf16 读 + act_grad 写 + row_id_map i32 [N] 读
+    → 主流量 2·N·D·2B。H20SXM [24298,4096] 398.6MB/113.5µs = 3.51TB/s
+    = 88% peak — 连续口径。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 32
+    - 24533
+    - 32875
+    H:
+    - 2048
+    - 3072
+    - 4096
+  schema:
+  - permuted_act_grad:<NxH>, row_id_map:<N> -> <NxH>
+  flops: 0
+  io: 2
+op::SortChunks:
+  type: std
+  function: 'triton _sort_chunks_by_map_kernel 行重排 (mt-ff52cb0564c4):
+    inp [N,H] bf16 读 + out 写 + row_id_map i32 [N] + probs f32 [N] 读写
+    → 主流量 2·N·H·2B。行级 permute (整行连续拷贝) 非元素级 gather —
+    H20SXM [24298,4096]: 398.6MB/114.3µs = 3.49TB/s = 87% peak 连续口径
+    (元素级 gather_scatter 0.3 口径低估 3.3×)。'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 32
+    - 24533
+    - 32875
+    H:
+    - 2048
+    - 3072
+    - 4096
+  schema:
+  - inp:<NxH>, row_id_map:<N> -> <NxH>
+  flops: 0
+  io: 2
+op::ChunkSortMap:
+  type: std
+  function: 'make_chunk_sort_map (新版 TE moe, 本地源码不可得 — 张量语义推导): 读
+    per-expert 计数 [E i64]×2 + sorted 索引 [num_out_tokens i32], 逐块 scan 生成
+    chunk 排序映射; 1D ≈ 8 (scan/offset 计算), io = 2 (读索引 + 写映射); 无 SFU
+    (旧 SFU=10600 为按 72µs 实测拟合, 已去除 — 实测/理论比值反映 latency-bound)'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    - 32768
+    S:
+    - 8
+    - 64
+    - 128
+  schema:
+  - split_sizes:<S>, sorted_indices:<S> -> dst_rows:<N>
+  distributions:
+    grad_output: input
+  flops:
+    1D: 8
+  io: 2
+  io_pattern: contiguous
+op::Softmax:
+  type: std,1D
+  function: 'softmax (masked/scaled) fwd — 行归约 (最后维): max + sub + exp + sum
+    + div; 源码语义 (mt-e0b09ed7a8cf, TE scaled_masked_softmax + aten::_softmax):
+    io = 2 (读 X + 写 Y; mask S²·1B 与 scale 标量可忽略) / SFU = 1 (exp per elem)
+    / 1D ≈ 5 (max+sub+sum+div+mul); log_softmax 同口径 (exp+log 双 SFU 近似
+    1)。H20SXM bwd 锚 (io=3): [1,512,1024,1024] bf16 3.22GB/933µs = 88% peak;
+    H100PCIE fwd 锚 (io=2): H=512 2.15GB/1304µs = 82% peak'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 128
+    - 1024
+    - 4096
+    - 16384
+    - 65536
+    - 1048576
+  schema:
+  - input:<NxH> -> <NxH>
+  flops:
+    1D: 5
+    SFU: 1
+  io: 2
+  io_pattern: contiguous
+op::SoftmaxBwd:
+  type: std,1D
+  function: 'softmax bwd — dX = Y∘(dY − Σ_row(dY∘Y)) 行内归约两遍: 读 Y + 读
+    dY + 写 dX; 源码语义: io = 3 / 1D ≈ 4 (mul+mul+sub+mul) / 无 SFU;
+    log_softmax bwd 同口径 (dX = Y∘(dY − Σ(dY)·1) − dY, 1D 链相当)'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 128
+    - 1024
+    - 4096
+    - 16384
+    - 65536
+    - 1048576
+  schema:
+  - output:<NxH>, grad_output:<NxH> -> <NxH>
+  flops:
+    1D: 4
+  io: 3
+  io_pattern: contiguous
+op::Rope:
+  type: std,1D
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 4096
+    - 8192
+    - 16384
+  schema:
+  - t:<NxH>, freqs:<H> -> <NxH>
+  - t:<NxH> -> <NxH>
+  distributions:
+    t: input
+  flops: 16
+  io: 2
+  io_pattern: strided
+op::Conv1D:
+  type: std,1D
+  function: y[t,d] = sum_{w=0}^{W-1} x[t-w,d] * weight[d,w], + silu
+  size:
+    T:
+    - 4096
+    D:
+    - 8192
+    - 12288
+    W:
+    - 4
+  schema:
+  - x:<TxD>, weight:<DxW> -> <TxD>
+  - x:<BxTxD>, weight:<DxW> -> <BxTxD>
+  distributions:
+    x: input
+    weight: weight
+  flops: 13
+  io: 5
+op::Conv1DBwd:
+  type: std,1D
+  function: backward of y[t,d] = sum_{w=0}^{W-1} x[t-w,d] * weight[d,w]
+  size:
+    T:
+    - 4096
+    D:
+    - 8192
+    - 12288
+    W:
+    - 4
+  schema:
+  - x:<TxD>, weight:<DxW>, dy:<TxD> -> <TxD>, <DxW>
+  - x:<BxTxD>, weight:<DxW>, dy:<BxTxD> -> <BxTxD>, <DxW>
+  distributions:
+    x: input
+    weight: weight
+    dy: grad_output
+  flops:
+    1D: 36
+    SFU: 4
+  io: 10
+op::LayerNormLinearFwd:
+  type: std
+  function: 'layernorm_linear_fwd(x, is_first_microbatch): per-token μ/σ over H, normalize
+    + affine, then GEMM y = x_ln @ W^T + b (dominant, cuBLAS bf16/fp8)
+
+    '
+  size:
+    N:
+    - 4096
+    H:
+    - 2048
+    - 3072
+    O:
+    - 12352
+    - 20608
+    - 17408
+    - 5120
+  schema:
+  - x:<NxH>, weight:<HxO>, bias:<O> -> <NxO>
+  flops:
+    1D: 8
+    SFU: 1
+  io: 3
+op::LayerNormLinearBwd:
+  type: std
+  size:
+    N:
+    - 4096
+    H:
+    - 2048
+    O:
+    - 12352
+    - 5120
+  schema:
+  - dy:<NxO>, x:<NxH>, weight:<HxO> -> dx:<NxH>, dw:<HxO>, db:<O>
+  flops:
+    1D: 16
+    SFU: 2
+  io: 6
+op::MoEAuxLossFwd:
+  type: std
+  size:
+    N:
+    - 4096
+    E:
+    - 128
+    - 256
+  schema:
+  - probs:<NxE>, tokens_per_expert:<E> -> loss:<1>, aux:<1>
+  flops:
+    1D: 5
+  io: 2
+op::MoEAuxLossBwd:
+  type: std
+  size:
+    N:
+    - 4096
+    E:
+    - 128
+    - 256
+  schema:
+  - grad:<E>, probs:<NxE>, tokens_per_expert:<E> -> dprobs:<NxE>
+  flops:
+    1D: 6
+  io: 3
+op::CE:
+  type: std
+  size:
+    N:
+    - 4096
+    V:
+    - 248320
+    - 152064
+  schema:
+  - logits:<NxV>, target:<N> -> loss:<N>
+  flops:
+    1D: 4
+    SFU: 1
+  io: 2
+op::CEScaleGrad:
+  type: std,1D
+  size:
+    N:
+    - 4096
+    V:
+    - 248320
+    - 152064
+    - 129383
+  schema:
+  - x:<NxKxV>, scale:<Nx1> -> <NxKxV>
+  - x:<NxV>, scale:<N> -> <NxV>
+  flops: 2
+  io: 2
+op::PrepareWyReprBwd:
+  type: std,1D,2D
+  function: 'prepare_wy_repr_bwd (WY表示梯度): 每 chunk (BT=64) × 每 head: Phase1 K-loop:
+    dA += dw@k_bg^T; dk = (A@dw)*β·2^g; db += Σ(dk_bg*k*2^g) Phase2 V-loop: dA +=
+    du@v_b^T; dv = (A@du)*β; db += Σ(dv_b*v) Phase3 Sylvester: dA = -A@(A@dA) 下三角掩码
+    (对应 dA_solve = -A⁻¹·dA·A⁻ᵀ) Phase4 K-loop2: dk += (dA@k)*β + (β·k^T@dA)^T; A_accum
+    += k@k^T Phase5: dg += Σ(dA·β·A_accum, dim=1) - Σ(..., dim=0)
+
+    源码去锚定 (2026-10-28, P0-15-g): fla gated_delta_rule/wy_fast.py 逐 dot 复核 —
+    P1 K-loop(2 iter) 4 dots + P2 V-loop(2 iter) 4 dots + P3 Sylvester 2 dots +
+    P4 K-loop2(2 iter) 6 dots = 16 dots × BT³ = 4.19M MACs/chunk-head
+    (BK=BV=64, K=V=128); T=4096×H=32 总 17.18 GFLOP → 每 (N·B·H·D) = 1024。
+    旧值 1718 为锚定 (无源码依据, 1.68x 高估)。
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 32
+    D:
+    - 128
+    T:
+    - 64
+  schema:
+  - k:<NxBxHxD>, v:<NxBxHxD>, beta:<NxBxH>, g:<NxBxH>, A:<NxBxHxT>, dw:<NxBxHxD>,
+    du:<NxBxHxD> -> dk:<NxBxHxD>, dv:<NxBxHxD>, db:<NxBxH>, dg:<NxBxH>
+  distributions:
+    k: input
+    v: input
+    A: input
+    dw: grad_output
+    du: grad_output
+  flops:
+    2D: 1024
+    1D: 12
+  io: 14
+op::ChunkGatedDeltaBwd:
+  type: std,1D
+  function: 'chunk_gated_delta_rule_bwd_dhu(q, k, w, g, do, dv, scale, T): 反向逐 chunk
+    (i_t = NT-1 → 0): dv2[i_t] = dv[i_t] + (k[i_t] @ dh)·exp2(g_last − g[i_t]); dh
+    = exp2(g_last)·dh + q[i_t]^T @ (scale·do[i_t]) − w[i_t]^T @ dv2[i_t]; 每 chunk
+    写出 dh (状态梯度)。
+
+    '
+  size:
+    N:
+    - 1
+    B:
+    - 4096
+    H:
+    - 32
+    D:
+    - 128
+  schema:
+  - q:<NxBxHxD>, k:<NxBxHxD>, w:<NxBxHxD>, g:<NxBxH> -> dh:<NxNTxHxDxD>, dv2:<NxBxHxD>
+  distributions:
+    q: input
+    k: input
+    w: input
+    do: grad_output
+    dv: grad_output
+  flops:
+    2D: 768
+    1D: 10
+    SFU: 0.03
+  io: 8
+op::ChunkGatedDeltaFwd:
+  type: std,1D
+  function: 'chunk_gated_delta_rule_fwd_h(k, w, u, g, h0): 逐 chunk (i_t = 0 → NT-1)
+    串行递推: v_new = u[i_t] − w[i_t] @ h; h = exp(g_last)·h + k[i_t]^T @ v_new[i_t];
+    写出 per-chunk h [B,NT,HV,K,V] + 终态 ht (恒 fp32) + v_new (SAVE_NEW_VALUE)。
+    专用 performance 类 gdn.py ChunkGatedDeltaFwdOp (精确名分发, W2a 收口
+    2026-11-12) — C9 修正公式 (状态 h0/ht fp32 io + v_new/h 写侧显式) 在类内,
+    本条目为 schema/文档登记, flat io:6 系数不参与计算。
+
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 32
+    D:
+    - 128
+  schema:
+  - k:<BxTxHKxK>, w:<BxTxHVxK>, u:<BxTxHVxV>, g:<BxTxHV>, h0:<BxHVxKxV> -> h:<BxNTxHVxKxV>, v_new:<BxTxHVxV>, ht:<BxHVxKxV>
+  distributions:
+    k: input
+    v: input
+    w: input
+    h: output
+    v_new: output
+  flops:
+    2D: 512
+    1D: 3
+    SFU: 0.0005
+  io: 6
+op::ChunkKktSolve:
+  type: std,1D,2D
+  function: 'chunk_gated_delta_rule_fwd_kkt_solve: A = (I + tril(β·2^(g_i-g_j)·K@K^T,
+    -1))^{-1}; BT=64 分 4 个 BC=16 子块: ① 10 组 [BC,BC] KKT dot (4 对角 + 6 非对角,
+    depth K) + ② β/g 门控缩放 + ③ 4 块 × 14 步串行前向替代 (对角块求逆) + ④ 16 组
+    [BC,BC]@[BC,BC] 合并 dot (分块下三角求逆). 2D = 96 FLOPs/k-elem (10·BC²·K·2 +
+    16·BC³·2 per chunk-head ÷ BT·K); 1D ≈ 15 (替代链 elementwise ~2k ops/iter × 56
+    iters + 门控/缩放 per chunk-head); SFU = 0.3 (10 组 2^g 门控 exp2). 注: ③ 的串行
+    依赖链 (56 步) 为延迟瓶颈, 吞吐模型不计 — 理论为 roofline, 实测比值反映串行开销.
+
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 32
+    D:
+    - 128
+    T:
+    - 64
+  schema:
+  - k:<NxBxHxD>, g:<NxBxH>, beta:<NxBxH>, A:<NxBxHxT> -> A:<NxBxHxT>
+  distributions:
+    k: input
+    A: output
+  flops:
+    2D: 96
+    1D: 15
+    SFU: 0.3
+  io: 4
+op::GDN_ChunkO:
+  type: std,1D
+  function: 'chunk_fwd_o(q, k, v, h, g, scale): o = (q·scale) @ h + [((q·scale) @
+    k^T) ⊙ exp(g_i − g_j) 下三角] @ v; h 为 chunk 起始状态 [NT,H,K,V], g 为 chunk 内累计衰减。
+    2D = 512 FLOPs/k-elem (3 组 dot per chunk-head: q@h [BT,K,V] + q@k^T [BT,K,BT] +
+    A@v [BT,BT,V] = 2.1M MACs ÷ BT·K=8192); 1D ≈ 3 (o/A 门控乘); SFU = 0.5 (exp2(g)
+    + [BT,BT] 门控 exp2 per chunk-head); io = q,k,v 读 + h 读 + o 写 (100.8M elements)。
+
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 32
+    D:
+    - 128
+  schema:
+  - q:<BxTxHxK>, k:<BxTxHxK>, v:<BxTxHxV>, h:<BxNTxHxKxV>, g:<BxTxH>, o:<BxTxHxV>
+    -> o:<BxTxHxV>
+  distributions:
+    q: input
+    k: input
+    v: input
+    h: input
+    o: output
+  flops:
+    2D: 512
+    1D: 3
+    SFU: 0.5
+  io: 6
+op::GDN_PrepareQKV:
+  type: std,1D
+  function: 'prepare_qkv(qkv, gate, beta, alpha): query_key,value = split(qkv); qk
+    = l2norm(query_key.contiguous()); q,k = split(qk, dim=heads); q,k = repeat_interleave(HV/HK);
+    6× .contiguous() (q/k/v/gate/beta/alpha)。
+
+    '
+  size:
+    T:
+    - 4096
+    HK:
+    - 16
+    HV:
+    - 32
+    D:
+    - 128
+  schema:
+  - qkv:<BxTxW> -> q:<BxTxHxD>, k:<BxTxHxD>, v:<BxTxHxD>
+  distributions:
+    qkv: input
+    gate: input
+    q: output
+    k: output
+    v: output
+  flops:
+    1D: 1.5
+    SFU: 0.004
+  io: 5.5
+  io_pattern: contiguous
+op::ChunkCumsum:
+  type: std,1D
+  function: 'chunk_local_cumsum: 输入 decay[N,B,H], g[N,B,H]; 计算每个 chunk 内的累积衰减因子 cumsum(log(decay))
+    (1D 前缀和); 用于跨 chunk 状态传播。
+
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 32
+  schema:
+  - decay:<NxBxH> -> cumsum_decay:<NxBxH>
+  flops:
+    1D: 2
+  io: 2
+op::RecomputeWU:
+  type: std,1D
+  function: 'recompute_w_u_fwd(k, v, beta, w, u, A, g): A = (I + tril(β·2^(g_i-g_j)·K@K^T,
+    -1))^{-1} (kkt_solve 输出, 逐 chunk [BT,BT]); w = A @ (k·β·2^g), u = A @ (v·β) —
+    两组 [BT,BT]@[BT,D] chunk 内 dot. 2D = 2·BT·D·2 FLOPs per k-elem (BT=64, D=128
+    → 256); 1D ≈ 5 (β/g 缩放乘); SFU = BT·exp2(g) per chunk-head (0.008); io =
+    k,v 读 + A 读 + w,u 写 (7-tensor mapping, 75.8M elements @ L4E128)
+
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 32
+    D:
+    - 128
+  schema:
+  - k:<NxBxHxD>, v:<NxBxHxD>, beta:<NxBxH>, w:<NxBxHxD>, u:<NxBxHxD>, A:<NxBxHxBT>, g:<NxBxH> -> w:<NxBxHxD>, u:<NxBxHxD>
+  distributions:
+    k: input
+    v: input
+    A: input
+    w: output
+    u: output
+  flops:
+    2D: 256
+    1D: 5
+    SFU: 0.008
+  io: 7
+op::GDN_RecurrentFwd:
+  type: std,1D
+  function: 'fused_recurrent_gated_delta_rule (decode 腿, fla fused_recurrent.py):
+    per token per v-head 状态 S[K,V] 寄存器驻留串行递推: S *= exp(g); v'' = β·(v −
+    S^T k); S += k ⊗ v''; o = S^T q → 8·K·V FLOPs/(B,T,HV) (1D 系数 8·V per q-elem,
+    GVA 下 q 按 HV/HK 共享); SFU = exp(HV) + l2norm rsqrt(2·HK) per (B,T); io =
+    状态 h0/ht 读写 2·B·HV·K·V (decode 主导) + 每 token 激活 (q,k,v,o,g,β)。专用
+    performance 类 gdn.py (精确名分发), 本条目为 schema/文档登记。
+
+    '
+  size:
+    B:
+    - 1
+    T:
+    - 1
+    HK:
+    - 16
+    HV:
+    - 32
+    K:
+    - 128
+    V:
+    - 128
+  schema:
+  - q:<BxTxHKxK>, k:<BxTxHKxK>, v:<BxTxHVxV>, g:<BxTxHV>, beta:<BxTxHV>, h0:<BxHVxKxV>,
+    ht:<BxHVxKxV> -> o:<BxTxHVxV>
+  distributions:
+    q: input
+    k: input
+    v: input
+    g: input
+    beta: input
+    h0: input
+    o: output
+  flops:
+    1D: 1024
+    SFU: 0.012
+  io: 8
+op::GDN_RecurrentFwdEager:
+  type: std,1D
+  function: 'C11a-W (mt-f12dfc252dda): fused_recurrent wrapper eager flavor 语义名 —
+    语义/公式/flops/io 与 op::GDN_RecurrentFwd 完全同源 (gdn.py
+    GDNRecurrentEagerOp 继承), 区别仅在 GCU400 曲线模式结构域:
+    serial_grid_anchors.gdn_decode_us_per_seq 137.5µs/seq (E-leg B1/2/4
+    线性斜率, grid[1,4,N·HV], sglang-sfla wrapper eager 形态) 由本名消费;
+    packed rsqrt 形态 (r4 分立 flavor) 由 op::GDN_RecurrentFwd 承载, 恒走
+    标准路径 — device.yaml 禁跨 flavor 互代。本条目为 schema/文档登记。
+
+    '
+  size:
+    B:
+    - 1
+    T:
+    - 1
+    HK:
+    - 16
+    HV:
+    - 32
+    K:
+    - 128
+    V:
+    - 128
+  schema:
+  - q:<BxTxHKxK>, k:<BxTxHKxK>, v:<BxTxHVxV>, g:<BxTxHV>, beta:<BxTxHV>, h0:<BxHVxKxV>,
+    ht:<BxHVxKxV> -> o:<BxTxHVxV>
+  distributions:
+    q: input
+    k: input
+    v: input
+    g: input
+    beta: input
+    h0: input
+    o: output
+  flops:
+    1D: 1024
+    SFU: 0.012
+  io: 8
+op::ChunkBwdDvLocal:
+  type: std,1D
+  function: 'chunk_bwd_kernel_dv_local: 计算 dV = (Q·decay)^T @ dO (chunk 内局部);
+    2D = 256 FLOPs/k-elem (单组 [K,BT]@[BT,V] dot = K·BT·V·2 per chunk-head ÷
+    BT·K=8192; 旧 2D:2 系把 "单组 matmul" 误写为 per-elem 2 FLOPs, 已修正);
+    1D ≈ 2 (decay 门控乘); io = q,g 读 + do 读 + dv 写 (mapping 4 tensor)
+
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 32
+    D:
+    - 128
+  schema:
+  - Q:<NxBxHxD>, g:<NxBxH>, dO:<NxBxHxD> -> dV:<NxBxHxD>
+  flops:
+    2D: 256
+    1D: 2
+  io: 4
+op::ChunkBwdDqkwg:
+  type: std,1D
+  function: 'chunk_bwd_kernel_dqkwg(q, k, v, g, h, do, dh, dv, scale): 每 chunk×head×k-block:
+    V-loop 4 dots (ds=do@v^T, dq+=do@h^T, dk+=v@dh^T, dw+=dv@h^T) + 局部 2 dots (dq+=(ds·decay·scale)@k,
+    dk+=(ds·decay·scale)^T@q); dg = Σ(dq⊙q)−Σ(dk⊙k)+dg_last 链式项; dq/dk/dw/dg 写出。
+    2D = 1280 FLOPs/k-elem (triton cache TTIR 逐 dot 复核: 9.44M 基础 6 类 dot + ds 每
+    k-block 重复计算 1.05M = 10.49M FLOPs per chunk-head ÷ BT·K=8192; 21.47 GFLOP @
+    L4E128); 1D ≈ 14 (ds 门控 where·mul/dq·dk 缩放/dg 链式); SFU = 1.0 (ds 门控
+    exp2 [BT,BT]×NK + g exp2 per chunk-head); io = 12-tensor 全足迹 201.7M elements。
+    注: H20 走 tilelang 实现 (实测 2D 有效效率 ~13%), 理论为算法 roofline, 比值
+    反映实现差距 (优化项), 不做效率锚定拟合.
+
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 32
+    D:
+    - 128
+  schema:
+  - q:<NxBxHxD>, k:<NxBxHxD>, v:<NxBxHxD>, g:<NxBxH>, h:<NxNTxHxDxD>, do:<NxBxHxD>,
+    dh:<NxNTxHxDxD>, dv:<NxBxHxD> -> dq:<NxBxHxD>, dk:<NxBxHxD>, dw:<NxBxHxD>, dg:<NKxNxBxH>
+  distributions:
+    q: input
+    k: input
+    v: input
+    h: input
+    do: grad_output
+    dh: grad_output
+    dv: grad_output
+    dq: output
+    dk: output
+    dw: output
+  flops:
+    2D: 1280
+    1D: 14
+    SFU: 1.0
+  io: 12
+op::OnlineSoftmax:
+  type: std,1D
+  function: 'TE cross_entropy online_softmax_kernel (逐行 online max+sum, TP=1 时
+    n_cols=全词表): 每 program 串行扫 1 行 [n_cols], block 循环: load + block_max +
+    d·exp(m−m_new) + sum(exp(X−m_new)) → m/d/X_y 3 标量; 源码语义: io = 1 (只读 X,
+    写 3·N 标量可忽略 — 旧 op::Max io=2 系从 CE (读+写 dX) 复制, 该 kernel 不写 X);
+    SFU = 1 (exp(X−m_new) per elem) / 1D ≈ 4 (max + mul + add + sum); 逐行串行
+    扫描的 BW 受限以比值呈现
+
+    '
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    V:
+    - 32000
+    - 128000
+    - 152064
+    - 248320
+  schema:
+  - X:<NxV>, y:<N> -> m_d_X_y:<3xN>
+  distributions:
+    X: activation
+    y: target
+  flops:
+    1D: 4
+    SFU: 1
+  io: 1
+  io_pattern: contiguous
+op::SwigluBwd:
+  type: std
+  function: 'silu_backward: 读 grad_output[N,H] + up_gate[N,2H], 写 grad_input[N,2H];
+    d_gate = g·x_up·σ_x·(1+x·(1−σ_x)) 重算 σ (源码语义, 非 fit); 基准 = grad [N,H]:
+    SFU = 1 (σ: exp+div per gate elem) / 1D ≈ 12 (σ 链 + muls, 2× per up_gate elem)
+    / io = 5 (读 grad 1 + 读 up_gate 2 + 写 2)'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 512
+    - 1024
+    - 2048
+    - 4096
+  schema:
+  - grad:<NxH>, up_gate:<Nx2H> -> <Nx2H>
+  distributions:
+    grad: grad_output
+    up_gate: input
+  flops:
+    SFU: 1
+    1D: 12
+  io: 5
+  io_pattern: contiguous
+op::ScatterDTE:
+  type: std
+  function: gather/scatter data transform (随机访问, 有效带宽 ≈ 0.3× stream)
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    - 32768
+    K:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 128
+    - 257
+    H:
+    - 8
+    - 32
+    - 2048
+    - 16384
+  schema:
+  - input:<NxKxH>, indices:<NxK> -> <NxKxH>
+  flops: 0
+  io: 2
+  io_pattern: gather_scatter
+op::RowIdScan:
+  type: std
+  function: 'row_id_map pass_1 (TE permutation.py): 每 (expert, token-block 256) 做
+    block 内 cumsum(mask)·mask + 写 row_id_map i64 + workspace 计数; 源码语义
+    (非 fit): 1D ≈ 5 (cumsum scan ~2 + mul + where) / io = 2 (读 routing 1 + 写
+    row_id_map 1); 无 SFU'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    E:
+    - 8
+    - 64
+    - 128
+    - 257
+  schema:
+  - routing_map:<ExN> -> row_id_map:<ExN>, workspace:<Ex>
+  flops:
+    1D: 5
+  io: 2
+  io_pattern: moe_scan
+op::RowIdScanPass2:
+  type: std
+  function: 'row_id_map pass_2 (TE permutation.py): 每 block 重读 row_id_map + 跨
+    block workspace 前缀和 (WORKSPACE_LOAD_WIDTH=next_pow2(E·N/256) 每 program
+    冗余加载) + where 掩码; 源码语义: 1D ≈ 10 (prefix sum + where) / io ≈ 10
+    (row_id 读 1 + 写 1 + workspace 冗余读 ~8/elem)'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    E:
+    - 8
+    - 64
+    - 128
+    - 257
+  schema:
+  - row_id_map:<ExN>, workspace:<Ex·N/256> -> row_id_map:<ExN>
+  flops:
+    1D: 10
+  io: 10
+  io_pattern: moe_scan
+op::RowIdScanPass3:
+  type: std
+  function: 'row_id_map pass_3 (新版 TE, 本地源码不可得 — 语义近似): 对 [N, topk+1]
+    i32 索引表 scan 修正; 1D ≈ 8, io = 2; 实测/理论比值反映 latency-bound 程度'
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - indices:<NxK1> -> row_id:<NxK1>
+  flops:
+    1D: 8
+  io: 2
+  io_pattern: moe_scan
+op::Equal:
+  # mt-8dc1328a4010 (op-analyze r2, t-26060b930870 裁决①): aten::equal =
+  # 比较归约 — 读 2N×dtype 写 O(1) bool (mismatch 早退), kernel 地板
+  # ~0.73µs (graph 口径)。io=2N 覆盖读侧; 旧 op::Base→add N 元素写代理
+  # 结构性不适用 (fullrun-gcu3 [1,1024] 行 th 7.5µs vs 实测 2.15)。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - A:<N>, B:<N> -> <1>
+  flops: 0
+  io: 2
+  io_pattern: contiguous
+op::LogSumExp:
+  # mt-8dc1328a4010 (op-analyze r2, t-4c09dff36880/t-7e6d0bb18999 裁决①):
+  # aten::logsumexp 无融合 kernel — ATen 8-kernel 复合链 (amax→sub→exp→
+  # sum→log→add) 等效 ~6 全量访存 pass + 组合低效; 单遍 op::Sum io=1N
+  # 低估 9.9-12.6x。io=6N (t-4c09dff36880: fwd 660.87µs 三源闭环)。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <1>
+  flops: 1
+  io: 6
+  io_pattern: contiguous
+op::MeanCopy:
+  # mt-8dc1328a4010 (op-analyze r2, t-dfa8a6b821ca 裁决①): mean(dim=[-1])
+  # 作用于 size-1 尾维 = 恒等 copy (读+写 2N 流量, 非 reduce) — copy 路径
+  # 实测有效带宽 ~0.875TB/s@H20HGX141 (1462272x3584 行 23983.67µs 双锚点),
+  # 远低于流式 copy — 经 io_pattern mean_copy 因子表达 (device.yaml)。
+  # 真 reduce 分支仍走 op::Mean (io=2N), 本模型仅 backfill copy-branch 路由。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 0
+  io: 2
+  io_pattern: mean_copy
+op::CatLastdim:
+  # mt-8dc1328a4010 (op-analyze r2, t-43f5d9663730 裁决①): cat 3-D [1,N,D]
+  # last-dim bf16 拼接实测 1.443-1.475TB/s 恒定 (k1-k3 0.4-5.4GB 流量,
+  # 96G/141G 两代 H20 复现 <2%) vs op::Cat ub flat 隐含 ~3.8TB/s 高估 2.6x
+  # → io_pattern cat_dimlast 0.385。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 8
+    - 32
+    - 512
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 0
+  io: 2
+  io_pattern: cat_dimlast
+op::CatNarrow:
+  # mt-8dc1328a4010 (t-43f5d9663730 裁决① k4): 4-D [N,1,16,d] dim=3 窄行
+  # (行内连续段 72/144B < 128B cache line) 实测 0.956TB/s → cat_narrow
+  # 0.261。backfill 按分组末维字节 <128B 判定路由。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+    H:
+    - 8
+    - 32
+    - 512
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 0
+  io: 2
+  io_pattern: cat_narrow
+op::IdxScatterPut:
+  # mt-8dc1328a4010 (t-130a4783c0bc 裁决①): index_put_ 非累计 = k 行散布写,
+  # bytes = 2×k×inner×elem + k×8, 实测散布有效带宽 0.575TB/s @H20HGX141
+  # (k=77-512 四 shape 修正模型复现 S1 偏差 ≤5%, theory 全张量口径高估
+  # 2.7-19.6x 全源) → N = k×inner elem 当量 × idx_scatter 0.151。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 0
+  io: 2
+  io_pattern: idx_scatter
+op::IdxAtomicPut:
+  # mt-8dc1328a4010 (t-130a4783c0bc/t-6773efae42f0 裁决①): index_put
+  # (accumulate=True) / scatter_add 原子加延迟项 — fp32 atomicAdd 实测
+  # ~0.229ns/atomic @H20SXM (K=4096 行 2035.98µs / 8.39M atomics)。
+  # flops=10000 = 0.229ns × 44T 1D 峰值 (t = 10000·N/peak_1D);
+  # GCU400 经 compute_pattern atomic_add 3.0 折算 (~0.49ns/atomic,
+  # 4115.14µs/8.39M 同行实测锚定); scatter_add bwd 地板另计。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 10000
+  io: 2
+  compute_pattern: atomic_add
+op::IdxSelect:
+  # mt-8dc1328a4010 (t-08650ad74d95 裁决①): index_select io = 2×len(index)
+  # ×inner (旧 registry 未计 gather 量纲漏 2.56×/4×; k2 实测 0.95× 贴带宽
+  # 屋顶, i64 慢路径假设不成立)。非 16B 对齐 inner 标量路径行 (k1 实测/
+  # 理想 4.5×) 如实 misaligned。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 0
+  io: 2
+op::MaskedScatter:
+  # mt-8dc1328a4010 (t-2ea9a01685bf 裁决①): masked_scatter 有序 mask 依赖
+  # scatter (source 按遍历序消费) 有效带宽 ≈ DTE 假设 25-31%, 修正系数
+  # 3.19-3.91 (mean 3.52) → 复用既有 gather_scatter 因子 (默认 0.3,
+  # H20SXM/H20HGX141 显式 0.3)。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 0
+  io: 2
+  io_pattern: gather_scatter
+op::EmbedGather:
+  # mt-8dc1328a4010 (t-80792d0aad3d 裁决①): embedding gather 读 + 随机行
+  # 聚合写实测 2.06-2.08TB/s 恒定 (t=1.74µs+1.088ns/token R²=0.9989,
+  # 四 shape db_ratio 恒 2.24-2.28) vs 旧模型输出流写@峰值 4.64-4.73
+  # → N = tokens×K 写流 × embed_gather 0.545。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 0
+  io: 1
+  io_pattern: embed_gather
+op::NormalizeMulti:
+  # mt-8dc1328a4010 (op-analyze r2, t-3e5d2a2d537e 裁决①): nn.functional::
+  # normalize(p=2) = linalg_vector_norm + clamp_min + div 3-kernel
+  # 2-full-pass — 单 pass RMSNorm proxy 系统性低估 3.2-5.3x (全 12 shape);
+  # fwd 实测有效带宽 0.86-1.35TB/s 随规模爬升 (fwd [512,4096] 19.64µs
+  # 锚), bwd = 1.42-1.51×fwd → io=4N × norm_multi 因子 (默认 0.35,
+  # GCU400 0.044 显式) + per-hw 3-kernel launch 地板 (backfill floor_us)。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 1
+  io: 4
+  io_pattern: norm_multi
+op::SoftmaxStrided:
+  # mt-8dc1328a4010 (op-analyze r2, t-aa7753cb9a3e 裁决①): dim=1 于
+  # [1024,128,128,1] 非内维 strided 归约 (元素 stride 512B) — 实测有效
+  # 带宽 fwd 0.483 / bwd 0.786TB/s (峰值 12-20%), dtype 不敏感; bwd/fwd
+  # 缩放 ≈1.0 (旧口径 11.7x 结构性错误) → io=2N × softmax_strided 0.12。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 1
+  io: 2
+  io_pattern: softmax_strided
+op::SoftmaxBwdStrided:
+  # 同 op::SoftmaxStrided (t-aa7753cb9a3e): bwd io=3N (读 Y + dY + 写
+  # dX) × softmax_strided 0.12 — [32,128,1,512] dim=1 行 43.65µs 锚。
+  type: std
+  size:
+    N:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 32
+    - 4096
+  schema:
+  - input:<N> -> <N>
+  flops: 1
+  io: 3
+  io_pattern: softmax_strided
+
+# ── g1-q4-supply (b) 类新建模通用件 (mt-ce02ee492e23, 2026-10-26) ────────────
+# aten 空壳桩补齐 + vllm/hy4/dsv4 残余簇; 系数口径: flops/io per input[0] 元素,
+# 多输入 io 走 1D 类 raw 求和 (Σin + out), 系数仅单输入路径生效。
+
+op::Compare:
+  # aten::eq / aten::le 元素级比较 (→ bool 同形输出): 1 compare/elem;
+  # io = 2 读 + 1 写 = 3 (aten::equal 归约口径 op::Equal io=2 区分)。
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+  schema:
+  - A:<NxH>, B:<NxH> -> <NxH>
+  - A:<NxH>, B:<Scalar> -> <NxH>
+  flops: 1
+  io: 3
+
+op::Where:
+  # aten::where: out = cond ? x : y — select 1/elem; 读 cond+x+y 写 out
+  # = 4N (cond 同形; trace 三张量记录, 1D 多输入 raw 求和自洽)。
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+  schema:
+  - cond:<NxH>, x:<NxH>, y:<NxH> -> <NxH>
+  flops: 1
+  io: 4
+
+op::Abs:
+  # aten::abs: 一元 |x|, r+w = 2 (trace 单/多维均锚 input[0])。
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+  schema:
+  - x:<...> -> <...>
+  flops: 1
+  io: 2
+
+op::AnyAll:
+  # aten::any / aten::all: 逻辑归约 → O(1) 标量; 读 N 写 O(1) ≈ io 2。
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+  schema:
+  - x:<...> -> <1>
+  flops: 1
+  io: 2
+
+op::CumSum:
+  # aten::cumsum: 前缀和 scan — 每 elem 1 add + carry 链 ≈ flops 2, r+w io 2。
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+  schema:
+  - x:<...> -> <...>
+  flops: 2
+  io: 2
+
+op::Nonzero:
+  # aten::nonzero: 谓词扫描 + 紧凑写 (输出 ≤N 行索引); 读 N + 写命中行
+  # ≈ io 2 (输出量数据依赖, 上界 N)。
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+  schema:
+  - x:<...> -> indices:<M≤N, d>
+  flops: 1
+  io: 2
+
+op::Hadamard:
+  # fast_hadamard_transform (DSA hadamard 投影): Walsh-Hadamard FHT,
+  # n·log2(n) butterfly 加/减每行 — anchor n=128 → 7 flops/elem, r+w io 2;
+  # n 偏离 128 时 flat 系数失真 (n=64 → 6), 校准线跟进。
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+    n: [64, 128]
+  schema:
+  - x:<...xn> -> <...xn>
+  flops:
+    1D: 7
+  io: 2
+
+op::KVCacheWrite:
+  # _C_cache_ops::reshape_and_cache_flash (vllm KV cache 写): 读 k+v
+  # [T,H_kv,D] 写 paged k/v cache (slot_mapping 散布) = 4× k-elem 访存,
+  # 零计算; trace 含全量 cache 张量参数 → 1D 多输入 raw io 会按 cache
+  # 全尺寸高估 (结构性, 精确口径需 handler, 校准线跟进)。
+  type: std
+  size:
+    N: [1, 2, 4, 8, 32, 4096]
+    H: [8, 16]
+    D: [128, 512]
+  schema:
+  - k:<TxHxD>, v:<TxHxD>, k_cache:<...>, v_cache:<...>, slot_mapping:<T> -> <()>
+  flops: 0
+  io: 4
+
+# ── PD-4 图② master GDN fusion (mt-ea7eeb8051a2, main@66197eddf) ──
+# 语义源: fusions/fused_pre_gated_delta_rule.py + fused_gated_norm.py
+# (双图 diff 归因表 docs/q36_pd4_g2_dualgraph_diff_20261114.md);
+# 系数 = 吸收链语义组合 (源码级推导, 非实测锚定; H20 trace 腿校准线跟进)。
+op::GDNFusedConvSiluProject:
+  # fused pre-GDR QK/V 双流 kernel (conv1d+silu, QK 加 l2norm+repeat+save):
+  # shape 编码 = 输出张量 (QK: [B,T,2,Hv,Dk] / V: [B,T,Hv,Dv]), io=2×out —
+  # QK: read 2Hk·Dk + save 2Hk·Dk + write 2Hv·Dk = 2·out @ Hv=2Hk;
+  # V: read Hv·Dv + write Hv·Dv = 2·out (双流几何同系数; 一般几何 QK 需
+  # 1+2Hk/Hv)。flops 摊 8/out (conv 8 + silu 1 + l2norm 3 + repeat 1 per
+  # in-elem, io 主导, QK/V 摊同系数)。
+  type: std
+  size:
+    B: [1]
+    T: [4096]
+    H: [32]
+    D: [128]
+  schema:
+  - qkvzba_ch:<BxTxD>, weight:<DxW> -> out:<BxTxHxD>
+  distributions:
+    qkvzba_ch: input
+    weight: weight
+  flops:
+    1D: 8
+    SFU: 1
+  io: 2
+
+op::GDNComputeGBetaBwd:
+  # _g_beta_backward_kernel: 读 d_g/d_beta + qkvzba alpha/beta 通道
+  # (strided) + 写 d_qkvzba alpha/beta 片 + 参数梯度 ≈ 6/elem;
+  # softplus bwd (exp+sigmoid+mul) + sigmoid bwd ≈ 1D 6 / SFU 2。
+  type: std
+  size:
+    B: [1]
+    T: [4096]
+    H: [32]
+  schema:
+  - qkvzba:<TxBxC>, A_log:<H>, dt_bias:<H>, d_g:<TxH>, d_beta:<TxH> -> d_qkvzba:<TxBxC>
+  distributions:
+    d_g: grad_output
+    d_beta: grad_output
+    qkvzba: input
+  flops:
+    1D: 6
+    SFU: 2
+  io: 6
+
+op::GDNQKL2NormRepeatBwd:
+  # l2norm + repeat + silu bwd 合并核 (读 dq/dk [B,T,2,Hv,Dk] + silu_save
+  # → 写 d_silu [B,T,2Hk·Dk]): io = 2×out-elem (dq/dk 读 = out, silu 读 +
+  # d_silu 写 = 2Hk·Dk·2 = out @ Hv=2Hk); l2norm bwd (Jacobian ~4) +
+  # silu bwd (~3) + repeat 归约 ~1 ≈ 1D 8 / SFU 2 per out-elem。
+  type: std
+  size:
+    B: [1]
+    T: [4096]
+    H: [32]
+    D: [128]
+  schema:
+  - dq:<BxTxHxD>, dk:<BxTxHxD>, silu:<BxTxD'> -> d_silu:<BxTxD'>
+  distributions:
+    dq: grad_output
+    dk: grad_output
+    silu: input
+  flops:
+    1D: 8
+    SFU: 2
+  io: 2
+
+op::GDNVLayoutToConv:
+  # dv [B,T,Hv,Dv] → conv bwd 通道布局 (b, conv_dim, s) V 通道片: 纯布局
+  # 搬运, read+write = 2×elem, flops ≈ 索引算术 1。
+  type: std
+  size:
+    B: [1]
+    T: [4096]
+    H: [32]
+    D: [128]
+  schema:
+  - dv:<BxTxHxD> -> d_silu_conv:<BxCxT>
+  distributions:
+    dv: grad_output
+  flops:
+    1D: 1
+  io: 2
+
+op::GDNZLayoutToQkvzba:
+  # dgate (Z strided view grad) → d_qkvzba Z 通道片 (s,b,C 布局): 散写
+  # 搬运, read+write = 2×elem, flops ≈ 索引算术 1。
+  type: std
+  size:
+    B: [1]
+    T: [4096]
+    H: [32]
+    D: [128]
+  schema:
+  - dgate:<BxTxHxD> -> d_qkvzba:<TxBxC>
+  distributions:
+    dgate: grad_output
+  flops:
+    1D: 1
+  io: 2
+
+op::GatedNormFwd:
+  # gated_norm_fwd (输出 RMSNorm + SiLU 门控一步): 读 x + gate + weight,
+  # 写 y + rstd = io 3×elem (吸收 unfused 对 2+2=4 的中间物化边界);
+  # rmsnorm 8 + silu 1 + mul 1 ≈ 1D 10 / SFU 1 (rsqrt + silu)。
+  type: std
+  size:
+    M: [4096]
+    H: [32]
+    D: [128]
+  schema:
+  - x:<MxHxD>, gate:<MxHxD>, weight:<D> -> y:<MxHxD>
+  distributions:
+    x: input
+    gate: input
+    weight: weight
+  flops:
+    1D: 10
+    SFU: 1
+  io: 3
+
+op::GatedNormBwd:
+  # gated_norm_bwd: 读 dy + x + rstd + gate + weight, 写 dx + dgate +
+  # dw_partial (二段归约) = io 5×elem; rmsnorm bwd ~10 + silu bwd ~2 +
+  # mul 2 ≈ 1D 14 / SFU 2。
+  type: std
+  size:
+    M: [4096]
+    H: [32]
+    D: [128]
+  schema:
+  - x:<MxHxD>, gate:<MxHxD>, weight:<D>, rstd:<M>, dy:<MxHxD> -> dx:<MxHxD>, dgate:<MxHxD>, dw:<D>
+  distributions:
+    dy: grad_output
+    x: input
+    gate: input
+    weight: weight
+  flops:
+    1D: 14
+    SFU: 2
+  io: 5

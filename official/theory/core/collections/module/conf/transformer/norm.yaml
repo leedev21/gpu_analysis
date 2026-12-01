@@ -1,0 +1,64 @@
+LayerNorm:
+  shape:
+  - M
+  - N
+  feature:
+  - rms_norm
+  base:
+    fwd:
+    - aten::native_layer_norm;weight
+    bwd:
+    - aten::layer_norm_backward
+  rms_norm:
+    fwd:
+    - layer::RMSNorm
+RMSNorm:
+  shape:
+  - M
+  - N
+  feature:
+  - te
+  - apex
+  - vllm
+  base:
+    fwd:
+    - aten::to
+    - aten::pow
+    - aten::mean
+    - aten::add
+    - aten::rsqrt
+    - aten::mul
+    - aten::to
+    - aten::mul
+    bwd:
+    - aten::mul
+    - aten::mul
+    - aten::sum
+    - aten::add
+    - aten::to
+    - aten::mul
+    - aten::mul
+    - aten::sum
+    - aten::pow
+    - aten::mul
+    - aten::mul
+    - aten::div
+    - aten::pow
+    - aten::mul
+    - aten::mul
+    - aten::add
+    - aten::to
+  te:
+    fwd:
+    - te::nvte_rmsnorm_fwd;weight
+    bwd:
+    - aten::fill_
+    - te::nvte_rmsnorm_bwd
+  apex:
+    fwd:
+    - apex::fused_layer_norm_cuda.rms_forward;weight
+    bwd:
+    - apex::fused_layer_norm_cuda.rms_backward
+  vllm:
+    fwd:
+    - vllm::rms_norm;weight

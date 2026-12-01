@@ -1,0 +1,184 @@
+MLP:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - silu
+  base:
+    fwd:
+    - layer::ColumnParallelLinear
+    - layer::Activation;[M, N/T]
+    - layer::RowParallelLinear
+  silu:
+    fwd:
+    - layer::ColumnParallelLinear;[M, K, 2*N]
+    - layer::Activation;[M, N/T]
+    - layer::RowParallelLinear;[M, N, K]
+    - aten::add;[M, N]
+    bwd:
+    - layer::ColumnParallelLinear;[M, K, 2*N]
+    - aten::cat;[M, N/T]
+    - layer::Activation;[M, N/T]
+    - layer::RowParallelLinear
+MLP_Gelu:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - tensor_parallel
+  base:
+    fwd:
+    - layer::Gemm;[M, K, N]
+    - aten::gelu;[M, N]
+    - layer::Gemm;[M, N, K]
+  tensor_parallel:
+    split: M
+    fwd:
+    - layer::ColumnParallelLinear
+    - aten::gelu;[M, N]
+    - layer::RowParallelLinear
+    bwd:
+    - layer::RowParallelLinear
+    - aten::gelu_backward;[M, N]
+    - layer::ColumnParallelLinear
+Activation:
+  shape:
+  - M
+  - N
+  feature:
+  - silu
+  - silu_and_mul
+  base:
+    fwd:
+    - aten::gelu
+    bwd:
+    - aten::gelu_backward
+  silu:
+    fwd:
+    - aten::silu
+    - layer::Mul
+    bwd:
+    - layer::Mul
+    - aten::silu_backward
+  silu_and_mul:
+    fwd:
+    - vllm::silu_and_mul
+ColumnParallelLinear:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - sequence_parallel
+  base:
+    fwd:
+    - layer::Gemm;[M, K, N/T]
+    bwd:
+    - layer::Gemm;[M, K, N/T];w_up
+    - layer::Gemm;[M, K, N/T]
+  sequence_parallel:
+    feature:
+    - overlap
+    fwd:
+    - c10d::allgather;[M, N/T]
+    - layer::Gemm;[M, K, N/T]
+    bwd:
+    - layer::Gemm;[M, K, N/T];w_up
+    - c10d::reduce_scatter;[M, N/T]
+    - layer::Gemm;[M, K, N/T]
+    - c10d::allgather;[M, N/T]
+RowParallelLinear:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - tensor_parallel
+  - sequence_parallel
+  - stream
+  base:
+    fwd:
+    - layer::Gemm;[M, K, N/T]
+    bwd:
+    - layer::Gemm;[M, K, N/T]
+    - layer::Gemm;[M, K, N/T];w_up
+  tensor_parallel:
+    feature:
+    - overlap
+    fwd:
+    - layer::Gemm;[M, K, N/T]
+    - c10d::allreduce;[M, N]
+    bwd:
+    - c10d::allreduce;[M, N]
+    - layer::Gemm;[M, K, N/T]
+    - layer::Gemm;[M, K, N/T];w_up
+  sequence_parallel:
+    feature:
+    - overlap
+    fwd:
+    - layer::Gemm;[M, K, N/T];stream7
+    - c10d::reduce_scatter;[M, N/T];stream36
+    bwd:
+    - layer::Gemm;[M, K, N/T]
+    - layer::Gemm;[M, K, N/T];w_up
+    - c10d::allgather;[M, N/T]
+Gemm:
+  shape:
+  - M
+  - K
+  - N
+  feature:
+  - te
+  - vllm_fp8
+  base:
+    fwd:
+    - aten::mm
+    bwd:
+    - aten::mm
+  vllm_fp8:
+    fwd:
+    - vllm::cast_to_fp8;[M, K, K/PGQ]
+    - vllm::cutlass_scaled_mm;[1, M, K, N, PGQ]
+  te:
+    fwd:
+    - te::nvte_cublas_gemm
+    bwd:
+    - te::nvte_cublas_gemm
+MM:
+  shape:
+  - M
+  - K
+  - N
+  base:
+    fwd:
+    - layer::Gemm
+    bwd:
+    - layer::Gemm
+    - layer::Gemm;w_up
+Baddbmm:
+  shape:
+  - B
+  - M
+  - K
+  - N
+  base:
+    fwd:
+    - aten::bmm
+    bwd:
+    - aten::bmm
+    - aten::mul
+    - aten::bmm;w_up
+    - aten::mul
+Bmm:
+  shape:
+  - M
+  - K
+  - N
+  base:
+    fwd:
+    - aten::bmm
+    bwd:
+    - aten::bmm
+    - aten::bmm;w_up

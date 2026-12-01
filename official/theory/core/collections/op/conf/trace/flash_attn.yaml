@@ -1,7 +1,182 @@
 flash_attn::varlen_fwd:
   type: std
   basic: op::AttnFwd
+  causal: true
   mapping:
-    inputs: [12, 13, 14]
-    outputs: [0]
-  gpu_kernel: 
+    inputs:
+    - 12
+    - 13
+    - 14
+    outputs:
+    - 0
+  gpu_kernel: null
+flash_attn::flash_attn_func:
+  type: std
+  basic: op::AttnFwd
+  causal: true
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 0
+flash_attn.flash_attn_interface::flash_attn_func:
+  type: std
+  basic: op::AttnFwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 0
+flash_mla::sparse_prefill_fwd:
+  type: std
+  basic: op::MLASparseFwd
+  causal: true
+  mapping: &id001
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0
+flash_mla::sparse_prefill_bwd:
+  type: std
+  basic: op::MLASparseBwd
+  causal: true
+  mapping: &id002
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0
+flash_mla::flash_mla_with_kvcache:
+  type: std
+  basic: op::MLADecode
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0
+flash_mla::flash_attn_varlen_func:
+  type: std
+  basic: op::AttnFwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 0
+flash_mla::flash_attn_varlen_qkvpacked_func:
+  type: std
+  basic: op::AttnFwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 0
+flash_mla::flash_attn_varlen_kvpacked_func:
+  type: std
+  basic: op::AttnFwd
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 0
+flash_mla::get_mla_metadata:
+  type: framework
+customer::FlashAttnVarlenFunc:
+  basic: op::AttnFwd
+  causal: true
+customer::FlashAttnVarlenFuncBackward:
+  basic: op::AttnBwd
+  causal: true
+customer::flash_attn_func:
+  basic: op::AttnFwd
+  causal: true
+customer::flash_attn.flash_attn_func:
+  basic: op::AttnFwd
+  causal: true
+customer::flash_attn.flash_attn_varlen_func:
+  basic: op::AttnFwd
+  causal: true
+customer::flash_attn_qkvpacked_func:
+  basic: op::AttnFwd
+  causal: true
+customer::flash_attn.flash_attn_qkvpacked_func:
+  basic: op::AttnFwd
+  causal: true
+customer::flash_attn.flash_attn_varlen_qkvpacked_func:
+  basic: op::AttnFwd
+customer::flash_attn_interface.flash_attn_func:
+  basic: op::AttnFwd
+customer::flash_attn_interface.flash_attn_varlen_qkvpacked_func:
+  basic: op::AttnFwd
+customer::flash_attn_with_kvcache:
+  basic: op::AttnFwd
+customer::flash_attn_varlen_qkvpacked_func:
+  basic: op::AttnFwd
+  causal: true
+flash_mla:flash_mla.cuda::sparse_prefill_fwd:
+  type: std
+  basic: op::MLASparseFwd
+  causal: true
+  mapping: *id001
+flash_mla:flash_mla.cuda::sparse_prefill_bwd:
+  type: std
+  basic: op::MLASparseBwd
+  causal: true
+  mapping: *id002
+flash_mla:flash_mla::flash_mla_sparse_fwd:
+  type: std
+  basic: op::MLASparseFwd
+  causal: true
+  mapping: *id001
+flash_mla:flash_mla::flash_mla_sparse_bwd:
+  type: std
+  basic: op::MLASparseBwd
+  causal: true
+  mapping: *id002
+
+# ── g1-q4-supply (b) 类新建模 (mt-ce02ee492e23, 2026-10-26) ──
+# DSV4.1-Flash vllm 栈 MLA sparse / FA2 varlen (flash_mla:: 同族先例复用)。
+
+_flashmla_C::sparse_prefill_fwd:
+  type: std
+  basic: op::MLASparseFwd
+  causal: true
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0
+
+_flashmla_C::sparse_decode_fwd:
+  type: std
+  basic: op::MLADecode
+  mapping:
+    inputs:
+    - 0
+    - 1
+    outputs:
+    - 0
+
+_vllm_fa2_C::varlen_fwd:
+  type: std
+  basic: op::AttnFwd
+  causal: true
+  mapping:
+    inputs:
+    - 0
+    - 1
+    - 2
+    outputs:
+    - 0

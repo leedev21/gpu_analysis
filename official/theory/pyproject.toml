@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torchtitan-theory"
+version = "0.1.0"
+description = "Roofline modeling and performance analysis for LLM training"
+requires-python = ">=3.10"
+dependencies = [
+    "torch",
+    "tyro>=0.5.0",
+    "pyyaml",
+]
+
+[project.scripts]
+theory = "theory.run.__main__:main"
+
+[tool.setuptools.packages.find]
+where = [".."]
+include = ["theory*"]
+
+[tool.setuptools.package-dir]
+"theory" = "."

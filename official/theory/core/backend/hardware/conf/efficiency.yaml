@@ -28,12 +28,16 @@ H100SXM:
       - 1
       - 15.0
 H100PCIE:
+  2D_fp16:
+    asymmetric_sigmoid:
+      - 65
+      - 2.0
+      - 25
   L3_bandwidth:
     asymmetric_sigmoid:
       - 80
       - 1.02
       - 13.35
-  2D_fp16: ${H100SXM.2D_fp16}
   2D_fp8: ${H100SXM.2D_fp8}
   1D: ${H100SXM.1D}
   launch: ${H100SXM.launch}
@@ -106,14 +110,24 @@ A100PCIE:
 H20SXM:
   L3_bandwidth:
     asymmetric_sigmoid:
-      - 50
+      # C12a (2026-11-12): max 50→90。[50,...] 为 initial commit 遗留未标定值 —
+      # 大流实测 H20 3.2TB/s≈80% 峰值 / profile 3746/4000 / copy_model hbm_gbs
+      # 3900 (97.5%), 渐近线 90=工程包络略高于实测流 (80%), 平坦口径不变
+      # (device.yaml flat L3=0.8, r2-r5 基座验收锚, 94% lm_head 大流重锚另立
+      # C12d, 不在本键静默改)。验证: q36 h20 曲线模式 prefill ratio 1.148→0.93。
+      - 90
       - 1.25
       - 13.2
   2D_fp16:
     asymmetric_sigmoid:
+      # C12a (2026-11-12): middle 21→20。中带锚点 q36 4L prefill aten::mm
+      # [64,2048,12288]×4 行实测 27.9-28.8µs = 峰值 76-78% (log flops≈21.9),
+      # 原 middle=21 该带仅 67.8% (理论慢 20%); 20 时 82.8%+launch ≈ 锚点 x≈1.0
+      # (曲线口径: 略高于实测)。大 GEMM (log≥25, 渐近线不变) 与小 GEMM (5%
+      # floor) 不受影响; 2D_fp8 无同带锚点不动 (待 fp8 mm 锚)。
       - 97
       - 0.9
-      - 21
+      - 20.0
   2D_fp8:
     asymmetric_sigmoid:
       - 95
@@ -197,6 +211,99 @@ L40S:
       - 60
       - 1
       - 15.0
+GCU300:
+  L3_bandwidth:
+    asymmetric_sigmoid:
+      - 85
+      - 1.2
+      - 12.9
+  2D_fp16:
+    asymmetric_sigmoid:
+      - 90
+      - 0.6
+      - 23
+  1D:
+    asymmetric_sigmoid:
+      - 50
+      - 1
+      - 15.0
+  launch:
+    std:
+      - 7
+  North_bandwidth:
+    asymmetric_sigmoid:
+      - 50
+      - 1
+      - 15.0
+GCU400:
+  L3_bandwidth:
+    asymmetric_sigmoid:
+      # M2 (2026-11-13, mt-9903443582f9): Excel-target 校准 — q35 Libra/GCU400
+      # xlsx (20261109-011603_Qwen3.5-35B-A3B-fp8-in1000-bs32) io 隐含
+      # t_bw/3.6TB/s 效率锚定 (≥40µs 清洁带 65-86% @51MB-12.6GB; 16MB 锚
+      # rms_norm_ids 42.9%); plateau 81 = 物理 flat eff 0.8 (device.yaml),
+      # Excel 大-io 中位 0.78 复核一致。grad 1.2 = 无锚区 (<16MB) 不塌缩
+      # (v2: 物理峰为默认, Excel 只在锚区下拉; 小行 t_bw 为 per-op pattern
+      # 噪声非尺寸曲线, 不入拟合)。拟合件: model_benchmark_factory
+      # runs/q36_mok_align/ (M2 定稿)。
+      # v2 §2: 禁用当前实现拟合 — 替换 C1 (2026-11-12) L600 65 节点实测拟合
+      # [80,1,15] (旧值见 git 历史, C1b silu 13/13 验证语境已废)。
+      - 80
+      - 1.2
+      - 16.5
+  2D_fp16:
+    asymmetric_sigmoid:
+      # M2 (2026-11-13): Excel-target 校准 — bf16 dense mm 3 行隐含 t_tf/346T
+      # (matmul_bias 31.5%@2.15G + matmul400 61%@8.6G); plateau 96 = 物理 flat
+      # 0.95。替换 C1 L600 拟合 [95,0.59,21.43] (A3 双行 x=1.55 ⚠️ 即 C12 桶,
+      # Excel target 61% vs 旧曲线同尺寸 ~95% — M1a-7 桶2 定稿腿本项)。
+      - 95
+      - 0.93
+      - 22.3
+  2D_fp8:
+    asymmetric_sigmoid:
+      # M2 (2026-11-13): Excel-target 校准 — fp8 dense mm 8 行隐含 t_tf/692T
+      # (17.2G 71.5% → 412G 86.7%, resid ≤1.5pp); plateau 85 = 物理 flat 0.85。
+      # 替换 initial [85,0.9,22] (未标定值)。
+      - 84
+      - 1.93
+      - 22.7
+  1D:
+    asymmetric_sigmoid:
+      # M2 (2026-11-13): 无 Excel 1D 计算锚 (q35 1D 行全 tiny/无 t_tf) → 物理
+      # flat 0.9 平坦口径 (plateau 90, grad 4 使 ≥0.2MB 即平); 替换 L600 拟合
+      # [90,1,15] (v2 §2 实现拟合禁用, 无锚面回物理平坦)。
+      - 89
+      - 4.0
+      - 11.0
+  launch:
+    std:
+      # C1 (2026-11-12): 7.5→4.66 — graph kernel floor 锚 (silu/rmsnorm tiny
+      # 4.2-4.6µs 集群中位, graph 口径, mt-addaed976dd3); 7.5 为 initial commit
+      # 未标定值。M2 (2026-11-13): Excel 理论无 launch 项 (C4 口径) 不参与
+      # 校准, 维持结构常数 (Libra tiny busy ~2µs 差异由 x_nl 口径吸收)。
+      - 4.66
+  North_bandwidth:
+    asymmetric_sigmoid:
+      # M2 (2026-11-13): 无 Excel North (片间) 锚 — 维持 initial [60,1,15]
+      # (物理 flat 0.6), 非实现拟合值。
+      - 60
+      - 1
+      - 15.0
+GCU400PCIE:
+  L3_bandwidth: ${GCU400.L3_bandwidth}
+  2D_fp16: ${GCU400.2D_fp16}
+  2D_fp8: ${GCU400.2D_fp8}
+  1D: ${GCU400.1D}
+  launch: ${GCU400.launch}
+  North_bandwidth: ${GCU400.North_bandwidth}
+GCU500:
+  L3_bandwidth: ${GCU400.L3_bandwidth}
+  2D_fp16: ${GCU400.2D_fp16}
+  2D_fp8: ${GCU400.2D_fp8}
+  1D: ${GCU400.1D}
+  launch: ${GCU400.launch}
+  North_bandwidth: ${GCU400.North_bandwidth}
 OP:
   all2all:
     asymmetric_sigmoid:

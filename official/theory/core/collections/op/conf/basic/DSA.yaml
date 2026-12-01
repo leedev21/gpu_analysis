@@ -1,0 +1,367 @@
+# DeepSeek Sparse Attention basic_ops
+# DSA indexer: Q·K^T (compressed) + topk selection
+# Sparse attention: gathered attention on selected KV blocks
+# MLA: Multi-head Latent Attention (latent compression + rope + decompression)
+
+op::DSAFwd:
+  type: std,1D,2D
+  function: 'DSA indexer forward: Q[B,H,Dk] · K^T[B,Dk,N] → scores[B,H,N] + topk
+    selection; latent compression path: q_nope[B,H,Dc] · W_q[B,Dc,Dk] + rope
+    [B,H,Dr]; 2D = QK^T dot (B·H·T·N·Dk·2) + latent proj (B·H·T·Dc·Dk·2);
+    SFU = rope rotation (B·H·T·Dr); io = read q/k + write topk_idx + scores.
+    系数口径 (S×D×topk 语义, per q-elem anchor S_kv=1024/Dk=128 线上代表):
+    2D = 2·S_kv = 2048, SFU = S_kv/Dk·0.5 ≈ 4; S_kv 随 sweep 变化时 flat 系数
+    失真 — 精确口径 = bmm 等价 [H,S,Dk]×[H,Dk,S_kv] (op_theory_backfill
+    DSA_EQUIV 路由, te::generic_gemm→aten::mm 同数学先例)'
+  size:
+    N: [4096]
+    B: [1]
+    H: [64]
+    D:
+    - 128
+    - 256
+  schema:
+  - q:<BxNxHxD>, k:<BxNxHxD> -> topk_idx:<BxNxHxK>, scores:<BxNxHxK>
+  distributions:
+    q: input
+    k: input
+  flops:
+    2D: 2048
+    SFU: 4
+  io: 3
+
+op::DSABwd:
+  type: std,1D,2D
+  function: 'DSA indexer backward: grad_scores (topk-512 选中行) → grad_q +
+    grad_k (QK^T backward) + grad latent projection; 2D = QK^T score 重算 +
+    dgrad_q + dgrad_k 3 组 topk GEMM (3×2·B·H·S·TopK·Dk); SFU = rope/softmax
+    bwd; io = read grad + q/k + write grad_q/grad_k。
+    系数口径: 3× topk QK^T 等价 = bmm [H,S,Dk]×[H,Dk,TopK] ×3
+    (op_theory_backfill DSA_EQUIV, semfill-v2 H20 6 行 ratio 1.2-1.9 验证
+    2026-10-08); flat 系数 anchor TopK=512/S_kv=1024 = 4096 (泛化路径)。
+    dense 变体 (DSA::dense_indexer_backward_wrapper, r18 源码核证
+    cudnn-frontend 1.25.0): 3-kernel 链 — K1 score-grad 为 PyTorch 组合链
+    (masked_fill/softmax/div/clamp/sum ~17 kernel, 全矩形 N=B·S·S_kv fp32
+    IO ~141B/elem 当量, l1norm/lse 未消费); K2 CuTe 3-WG GEMM grid=(S_q,B)
+    每 CTA 一 q token, 逐 k-block (block_I=128) 三组 GEMM 各 2·H·D·I
+    (无 score 重算 GEMM — 乘数 3 非 4), 窗口 bottom-right 对齐
+    q_start=S_kv·ratio−S_q, col_limit=clamp((q_start+q+1)//ratio,0,S_kv),
+    W_blk=Σ ceil(col_limit/block_I); K3 dk_convert f32→bf16。dK 经
+    cp.reduce.async.bulk 累加 (L2 吸收)。结构模型 (H20SXM 82 批 10 行
+    校准, op_theory_backfill _dsa_dense_indexer_backward 路由): T =
+    7.11e-5·N + 0.060·W_blk + 393.8µs (floor = 图回放链地板 + 小块
+    regime 流水未充满), 10 行 ratio 0.95-1.09; 1.26.0 起融合 score-grad
+    + q_causal_offset 语义分叉需重校准。flat 系数仅 anchor 记录。'
+  size:
+    N: [4096]
+    B: [1]
+    H: [64]
+    D:
+    - 128
+    - 256
+  schema:
+  - grad_scores:<BxNxHxK>, q:<BxNxHxD>, k:<BxNxHxD> -> grad_q:<BxNxHxD>, grad_k:<BxNxHxD>
+  distributions:
+    grad_scores: grad_output
+    q: input
+    k: input
+  flops:
+    2D: 4096
+    SFU: 8
+  io: 5
+
+op::DSATopK:
+  type: std,1D
+  function: 'DSA indexer TRT-LLM radix top-K (cudnn DSA indexer_top_k_wrapper):
+    values [S,S_kv] f32 + seq_lens [S] i32 → top-K 索引 (+可选值)。radix 选择
+    多 pass: source 下限 histogram 读 (4B) + bucket refine 读 (4B) + idx/val
+    写 (i32/f32 4B) = 12B per value-elem; H20 semfill-v2 15 行实测校准 ≈ 24B
+    当量 (多级 histogram + gather pass) → io 12 (f16 2B 元素单位); SFU =
+    compare/select 链 ≈ 1/elem。与 aten::topk (io=2, 排序网络单 pass) 区分。
+    TopK 由参数承载 (线上 512), 不入 schema。S_kv=32 退化行 (topk>S_kv)
+    launch 主导, 不在覆盖域。'
+  size:
+    S: [4096]
+    S_kv: [1024]
+  schema:
+  - values:<SxS_kv>, seq_lens:<S> -> topk_idx:<SxTopK>
+  distributions:
+    values: input
+    seq_lens: input
+  flops:
+    SFU: 1
+  io: 12
+
+op::MLASparseFwd:
+  type: std,1D,2D
+  function: 'MLA sparse prefill forward: compressed KV latent [B,N,Dc] +
+    rope [B,N,Dr] → sparse attention on topk-selected blocks; 2D = latent
+    decompression (q·W_up) + attention scores (Q·K^T) + output (P·V);
+    io = read latent + rope + write output; SFU = rope + softmax.
+    系数口径 (S×D×topk 语义, per q-elem anchor TopK=512/D=512): 2D = 4·TopK
+    = 2048 (QK^T 2·TopK·D + PV 2·TopK·D, per head-row ÷ D); SFU = TopK/D·0.25
+    ≈ 0.25... 取 softmax/exp 链 ≈ TopK/D = 1; io = q 读 + kv topk gather
+    (8× q-elem) + out 写 ≈ 10 (op::DSAScoreRecompute io=11 同族口径)。
+    轮十五·残差c per-HW 结构模型 (mt-4a0b0cef9330; flat 系数仅 TopK=512
+    anchor 记录, S×TopK sweep 由 op_theory_backfill _mla_sparse_structural
+    路由承载 — DSA.DenseScoreRecompute 同法, sweep 下 flat 必失真):
+    t = floor + S·(α + β·TopK) — H100PCIE {f=5µs, α=0.051, β=3.20e-4}
+    (r14c1 重测 24 行 S-sweep@TopK=128 + TopK-sweep@S=4096, ratio
+    0.86-1.26); H20SXM/H20HGX141 {f=24µs, α=0.040, β=9.55e-4} (fc371/
+    pertype/sweepfill/fullrun 历史批 115 行, ratio 0.61-1.03)。kv pool
+    (S_kv·Dc·2B ≤4MB) L2 驻留 → 实测对 S_kv 不敏感 (fc371 D4-sweep 32
+    行平坦) 不入模; 验证域 H=64/D=512, H≠64 无锚回落 flat。'
+  size:
+    N: [4096]
+    B: [1]
+    H: [64]
+    D:
+    - 128
+    - 512
+  schema:
+  - q:<BxNxHxD>, kv_latent:<BxNxDc>, rope:<BxNxDr> -> out:<BxNxHxDv>
+  distributions:
+    q: input
+    kv_latent: input
+  flops:
+    2D: 2048
+    SFU: 1
+  io: 10
+
+op::MLASparseBwd:
+  type: std,1D,2D
+  function: 'MLA sparse prefill backward: grad_out → grad_q + grad_latent +
+    grad_rope; 2D = 2× fwd (attention bwd QK/dS/dV/dQ/dK 5 GEMM 族 ≈ 2× fwd
+    2-GEMM, gather 随机访存另计比值); io = 2× fwd (op::DSAScoreRecompute
+    同族)。系数口径 (S×D×topk, per q-elem anchor TopK=512): 2D = 2×4·TopK
+    = 4096, SFU = 2, io = 12 (semfill-v2 H20SXM 8 行实测 ratio 0.58-0.65
+    验证, 2026-10-08)'
+  size:
+    N: [4096]
+    B: [1]
+    H: [64]
+    D:
+    - 128
+    - 512
+  schema:
+  - grad_out:<BxNxHxDv>, q:<BxNxHxD>, kv_latent:<BxNxDc> -> grad_q:<BxNxHxD>, grad_latent:<BxNxDc>
+  distributions:
+    grad_out: grad_output
+    q: input
+  flops:
+    2D: 4096
+    SFU: 2
+  io: 12
+
+op::MLADecode:
+  type: std,1D,2D
+  function: 'MLA decode (with kvcache): latent KV cache + rope → single-token
+    attention; 2D = latent decompression + attention; io = read cache + write out。
+    轮十五·残差c 结构口径 (mt-4a0b0cef9330): case 3-tensor 形态
+    (q [1,1,H,Dc] + cache [NPAGES,page,1,Dc] + indices [1,1,topk],
+    topk_length=None) → kernel 走 dense 全-cache 流读, NPAGES 主导:
+    t = floor + NPAGES·page·Dc·2B/BW — H100PCIE {floor 49.5µs (sm90 两
+    阶段调度/workspace), BW 1.286TB/s} (r14c1 NPAGES-sweep 8 行 128..8192,
+    ratio 0.73-1.06); H20SXM 单 aligned 行不足以分离 floor/BW — 回落 flat。
+    flat 系数 (2D=4/SFU=0.25/io=2) 仅 TopK-512 anchor 记录。'
+  size:
+    N: [4096]
+    B: [1]
+    H: [64]
+    D:
+    - 128
+    - 512
+  schema:
+  - q:<Bx1xHxD>, kv_cache:<BxNxDc>, rope_cache:<BxNxDr> -> out:<Bx1xHxDv>
+  distributions:
+    q: input
+    kv_cache: input
+  flops:
+    2D: 4
+    SFU: 0.25
+  io: 2
+
+op::DeepEPDispatch:
+  type: comm
+  function: 'DeepEP dispatch: tokens [T,H] → all-to-all send to topk experts.
+    网络流量 = T·H·bpe·topk (每 token 发 topk 份); alltoall 模型: (T-1)/T ×
+    数据量 / D-D 带宽 + alpha; 本地 permute ≈ alpha 项; topk=6 @dsv4;
+    参照 c10d::alltoall_base_ 同量级'
+  size:
+    N: [32768]
+    H: [2048]
+  schema:
+  - tokens:<TxH> -> dispatched:<TxKxH>
+  distributions:
+    tokens: input
+  flops: 0
+  io: 6
+
+op::DeepEPCombine:
+  type: comm
+  function: 'DeepEP combine: dispatched tokens ← all-to-all recv + unpermute +
+    weighted sum. 网络流量 = T·H·bpe·topk (dispatch 逆向); 本地 unpermute+
+    weighted_sum ≈ alpha 项; topk=6 @dsv4'
+  size:
+    N: [32768]
+    H: [2048]
+  schema:
+  - dispatched:<TxKxH> -> combined:<TxH>
+  distributions:
+    dispatched: input
+  flops: 0
+  io: 6
+op::DSAScoreRecompute:
+  type: std,1D,2D
+  function: 'DSA sparse attention score 重算 (cudnn DSA sparse_attn_score_recompute_kernel,
+    dsa_kernels.py _compute_attn_target): DSA indexer KL-loss 的 target 重算 (bwd
+    梯度路径的监督信号): 对每 head-row 的 topk-512 选中 compressed-KV 行 gather 后
+    scores = softmax_scale · q · k_gathered^T (lse-corrected), target = 分块 softmax
+    归一. 系数口径以 q <B,N,H,D> 为基准 (schema 单输入, mapping 仅取 input[0]):
+    2D = 4·TopK per q-elem (QK^T 2·TopK·D + softmax 加权 PV 读 2·TopK·D, per
+    head-row ÷ D) = 2048 @ TopK=512; SFU = exp(lse correction) = TopK/D = 4;
+    io = q 读 + k gather (每 row TopK 个 D-vec bf16, 8× q) + lse/topk_idx 读
+    + target 写 (f32, 4B → 2×q-elem 当量) ≈ 11×q-elem @ TopK=512 (dsv4 L4E64:
+    flops 274.9 GF, io ≈ 2.95GB/call — mapping 4-tensor 全签名 137.1M elems 不含
+    TopK gather 2.1GB, 故 schema 单输入 + 系数承载 gather/topk 维度).
+
+    '
+  size:
+    N:
+    - 4096
+    B:
+    - 1
+    H:
+    - 64
+    D:
+    - 512
+  schema:
+  - q:<BxNxHxD> -> target:<BxNxHxTopK>
+  distributions:
+    q: input
+    target: output
+  flops:
+    2D: 2048
+    SFU: 4
+  io: 11
+
+op::DSADenseScoreRecompute:
+  type: std,1D,2D
+  function: 'DSA dense attention score 重算 (cudnn 1.25.0 DSANamespace
+    dense_attn_score_recompute, DenseScoreRecomputeSm90 3-WG CuTe kernel,
+    82-0728 容器源码实证 t-ef2aecabc378 簇A): P[b,q,h,t] = exp(scale·q·k^T −
+    lse[b,q,h]), S[b,q,t] = Σ_h P (head-reduce 输出 (B,S,S_kv) f32), denom =
+    Σ_t S (L1-norm)。语义三要点 (vs op::AttnFwd 矩形因果口径):
+    ① ratio=1 bottom-right 窗口饱和: window(i) = clamp(S_kv−S+i+1, 0, S_kv),
+    S>S_kv 时 Σwindow 饱和于 S_kv²/2+S_kv/2 与 S 无关 (前 S−S_kv 个 query
+    行零窗口整块跳过 = round5 所称 "lse 剪枝"; 矩形口径 S·S_kv/2 高估
+    2.2-11x, H20 semfill-v2 15 行 mis 根因);
+    ② M 维 = qhead_per_kvhead(64) GQA heads 打包 (m_block = 单 query
+    token, MQA 共享 KV 每 m_block 重读), q 全量读 S·H·D·2B + lse
+    transpose(r+w) S·H·8B + out (B,S,S_kv) f32 预清零写 S·S_kv·4B 为逐
+    token IO 地板 (S>S_kv 区间斜率主导, 实测 0.0287µs/token);
+    ③ WGMMA M-mode 恰 64 (E-KRN-160 同约束): H=32 半 M 慢路径。
+    结构模型 (op_theory_backfill 专用路由承载, flat 系数仅 anchor 记录,
+    S/S_kv sweep 下 flat 必失真): T = c_w·2·W_t·n_pack·(D/512) + S·(H·D·2
+    +H·8+S_kv·4+4)/BW_eff + floor; W_t = Σ_i ceil(window(i)/64)·64 (tile
+    填充), n_pack = ceil(H/64)。校准 (H20SXM semfill-v2 32 行, 2026-10-16):
+    c_w = 2.2e-4 µs (窗口项 KV 重读当量带宽 ~2.2TB/s, 含 2-stage TMA
+    预取/对齐开销, 非 flops 项), BW_eff = 2.2TB/s (H≥64) / 1.4TB/s (H<64,
+    32KB 半 Q-tile TMA 效率), floor = 4µs (lse-transpose + memset +
+    launch); 15/15 mis 行 flip + 17 aligned 行比率 0.78-1.19 零回退。
+    GCU 移植路径无窗口饱和 (矩形口径 trace op::AttnFwd causal, 勿改映射)
+    + H<64 慢路径 ×4.0 (retest-r 15 行 0.79-1.36); S=1/H=4096 退化行
+    (ratio 62.6) 不在覆盖域。anchor S=4096/S_kv=1024/H=64 (W=524800 对):
+    2D = 2·W·D/S = 131200, SFU = W/S = 128, io = 1571 per q-elem (f16
+    2B 单位)'
+  size:
+    N: [4096]
+    S_kv: [1024]
+    B: [1]
+    H:
+    - 32
+    - 64
+    D:
+    - 512
+  schema:
+  - q:<BxSxHxD>, k:<BxS_kvx1xD>, lse:<BxSxH> -> scores:<BxSxS_kv>, denom:<BxS>
+  distributions:
+    q: input
+    k: input
+    lse: input
+    scores: output
+  flops:
+    2D: 131200
+    SFU: 128
+  io: 1571
+
+# ── vllm DSV4.1 candidate-block 族 (g1-q4-supply mt-ce02ee492e23, 2026-10-26) ──
+# 源码: vllm/model_executor/kernels/attention/dsa/candidate_blocks.py
+# (dsv41_69stack); 与 cudnn DSA wrapper 族同域、vllm 侧 Triton 实现。
+# 系数锚 input[0]; 量级为 latency/簿记型 (launch 主导), SFU 桶承载
+# compare/select 链, 数值精度归校准线 (g1-calib-ops)。
+
+op::DSABlockScores:
+  type: std,1D
+  function: 'triton::_block_scores_kernel: 逐行 block 级 max 归约 (next_pow2
+    BLOCK 窗口 load + _max_with_nan reduce) + 最新 block 钉选 (pinned=inf) +
+    valid_blocks 计数写; per logits-elem ≈ 1 compare + store; io = 读 logits +
+    写 scores ≈ 2 (scores 为 block 数量级, 远小于 logits)'
+  size:
+    N: [4096]
+    S_kv: [1024]
+  schema:
+  - logits:<SxW>, starts:<S>, ends:<S> -> scores:<Sxnblocks>, valid_blocks:<S>
+  distributions:
+    logits: input
+  flops:
+    SFU: 2
+  io: 2
+
+op::DSACandidateFlags:
+  type: std,1D
+  function: 'triton::_candidate_flags_kernel: flags [S, nblocks+1] 清零写 +
+    候选 block scatter 置 1 (K 路 per row) — 写主导 (nblocks+1 per row) +
+    K 读; io ≈ 2 (flags 写 + candidates 读)'
+  size:
+    N: [4096]
+    S_kv: [1024]
+  schema:
+  - candidates:<SxK>, starts:<S> -> flags:<Sx(nblocks+1)>
+  distributions:
+    candidates: index
+  flops:
+    SFU: 1
+  io: 2
+
+op::DSAMaskCandidates:
+  type: std,1D
+  function: 'triton::_mask_candidates_kernel: logits 掩码 — 读 flags (block
+    对齐 gather) + 读 logits + 非保留位列写 -inf; per logits-elem ≈ 2 compare
+    + select; io = 读 logits + 读 flags + 写 logits ≈ 3 (原位 r+w 主体)'
+  size:
+    N: [4096]
+    S_kv: [1024]
+  schema:
+  - logits:<SxW>, starts:<S>, ends:<S>, flags:<Sx(nblocks+1)> -> logits:<SxW>
+  distributions:
+    logits: input
+  flops:
+    SFU: 1
+  io: 3
+
+op::DSAGlobalTopk:
+  type: std,1D
+  function: 'triton::_compute_global_topk_indices_and_lens_kernel: per-BS
+    topk 索引合并为全局索引 + lens (compare/select 归并链, launch/簿记型);
+    anchor input[0] scores 行; io ≈ 2 (读 scores/indices + 写全局索引)'
+  size:
+    N: [4096]
+    S_kv: [1024]
+  schema:
+  - scores:<SxW>, lens:<S> -> global_indices:<SxK>, global_lens:<S>
+  distributions:
+    scores: input
+  flops:
+    SFU: 1
+  io: 2
